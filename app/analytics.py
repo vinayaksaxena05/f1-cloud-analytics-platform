@@ -48,8 +48,12 @@ def _columns_clause(columns: tuple[str, ...]) -> str:
     return "{" + pairs + "}"
 
 
-def connect(lake_root: Path, season: int) -> duckdb.DuckDBPyConnection:
-    """In-memory DuckDB with one typed view per curated dataset + analytical views."""
+def connect(lake_root: Path, season: int, materialize: bool = False) -> duckdb.DuckDBPyConnection:
+    """In-memory DuckDB with one typed view per curated dataset + analytical views.
+
+    materialize=True loads each dataset into an in-memory table once (the curated
+    zone is a few MB), so repeated API queries don't re-parse CSV files.
+    """
     con = duckdb.connect(database=":memory:")
     for dataset, columns in DATASETS.items():
         folder = Path(lake_root) / "curated" / str(season) / dataset
@@ -57,12 +61,12 @@ def connect(lake_root: Path, season: int) -> duckdb.DuckDBPyConnection:
         if not files:
             # Keep every view defined so the analytical SQL always compiles.
             empty = ", ".join(f"CAST(NULL AS {_TYPES.get(c, 'VARCHAR')}) AS {c}" for c in columns)
-            con.execute(f"CREATE VIEW {dataset} AS SELECT {empty} WHERE FALSE")
+            con.execute(f"CREATE {'TABLE' if materialize else 'VIEW'} {dataset} AS SELECT {empty} WHERE FALSE")
             logger.info("no curated files for dataset", extra={"dataset": dataset})
             continue
         file_list = ", ".join(f"'{path.as_posix()}'" for path in files)
         con.execute(
-            f"CREATE VIEW {dataset} AS SELECT * FROM read_csv([{file_list}], "
+            f"CREATE {'TABLE' if materialize else 'VIEW'} {dataset} AS SELECT * FROM read_csv([{file_list}], "
             f"header = true, columns = {_columns_clause(columns)}, "
             f"nullstr = '', hive_partitioning = false)"
         )

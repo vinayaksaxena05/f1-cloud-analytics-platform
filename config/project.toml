@@ -49,3 +49,13 @@ Environment = "dev"
 Owner = "vinayak"
 CostCenter = "college-project"
 ManagedBy = "cloudformation"
+
+[apex]
+# Local APEX frontend + API (see docs/apex-frontend.md).
+# Raw telemetry stays on the local disk (5.7 GB); the reference project is read-only.
+telemetry_source = "../formula1-data-analysis/data/raw"
+api_port = 8077
+web_port = 5177
+mirror_ttl_s = 600
+status_ttl_s = 30
+ops_ttl_s = 60

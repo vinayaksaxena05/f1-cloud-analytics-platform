@@ -2,3 +2,4 @@
 pytest>=8
 moto[s3,dynamodb]>=5
 pyyaml>=6
+httpx>=0.27
