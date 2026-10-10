@@ -388,3 +388,110 @@ PASS Monitoring/email subscription confirmed
 PASS Cost/credit-usage budget
 full report: docs/evidence/live-validation.md
 ```
+
+## 2026-10-10 20:57:43 UTC - rebuild status
+
+```text
+run markers found: 24
+2025/abu_dhabi: restored from processed/2025/abu_dhabi/_SUCCESS.json
+2025/australian: exists (SUCCEEDED), kept
+2025/austrian: exists (SUCCEEDED), kept
+2025/azerbaijan: exists (SUCCEEDED), kept
+2025/bahrain: exists (SUCCEEDED), kept
+2025/belgian: exists (SUCCEEDED), kept
+2025/british: exists (SUCCEEDED), kept
+2025/canadian: exists (SUCCEEDED), kept
+2025/chinese: exists (SUCCEEDED), kept
+2025/dutch: exists (SUCCEEDED), kept
+2025/emilia_romagna: exists (SUCCEEDED), kept
+2025/hungarian: exists (SUCCEEDED), kept
+2025/italian: exists (SUCCEEDED), kept
+2025/japanese: exists (SUCCEEDED), kept
+2025/las_vegas: exists (SUCCEEDED), kept
+2025/mexico_city: exists (SUCCEEDED), kept
+2025/miami: exists (SUCCEEDED), kept
+2025/monaco: exists (SUCCEEDED), kept
+2025/qatar: exists (SUCCEEDED), kept
+2025/sao_paulo: exists (SUCCEEDED), kept
+2025/saudi_arabian: exists (SUCCEEDED), kept
+2025/singapore: exists (SUCCEEDED), kept
+2025/spanish: exists (SUCCEEDED), kept
+2025/united_states: exists (SUCCEEDED), kept
+items written: 1
+```
+
+## 2026-10-10 20:57:46 UTC - DR drill (PASS)
+
+```text
+command: python scripts/dr_drill.py
+object deleted: delete marker created, GET now 404 (gone)
+delete marker removed: object restored, sha256 IDENTICAL (2c37aa2e3eed6295)
+status item 2025/abu_dhabi deleted: confirmed missing
+rebuild_status.py --apply: 2025/abu_dhabi: restored from processed/2025/abu_dhabi/_SUCCESS.json
+restored item: status SUCCEEDED, fingerprint MATCHES
+duplicate event after restore: SKIPPED / duplicate
+DR DRILL PASS
+```
+
+## 2026-10-10 21:01:25 UTC - inventory
+
+```text
+stack f1cap-storage: CREATE_COMPLETE
+  AWS::S3::Bucket                        DataLakeBucket                   CREATE_COMPLETE
+  AWS::S3::BucketPolicy                  DataLakeBucketPolicy             CREATE_COMPLETE
+  AWS::DynamoDB::Table                   StatusTable                      CREATE_COMPLETE
+stack f1cap-network: CREATE_COMPLETE
+  AWS::EC2::VPCEndpoint                  DynamoDbGatewayEndpoint          CREATE_COMPLETE
+  AWS::EC2::SecurityGroup                LambdaSecurityGroup              CREATE_COMPLETE
+  AWS::EC2::RouteTable                   PrivateRouteTable                CREATE_COMPLETE
+  AWS::EC2::Subnet                       PrivateSubnetA                   CREATE_COMPLETE
+  AWS::EC2::Subnet                       PrivateSubnetB                   CREATE_COMPLETE
+  AWS::EC2::VPCEndpoint                  S3GatewayEndpoint                CREATE_COMPLETE
+  AWS::EC2::SubnetRouteTableAssociation  SubnetARouteTableAssociation     CREATE_COMPLETE
+  AWS::EC2::SubnetRouteTableAssociation  SubnetBRouteTableAssociation     CREATE_COMPLETE
+  AWS::EC2::VPC                          Vpc                              CREATE_COMPLETE
+stack f1cap-app: CREATE_COMPLETE
+  AWS::SNS::Subscription                 AlertsEmailSubscription          CREATE_COMPLETE
+  AWS::SNS::Topic                        AlertsTopic                      CREATE_COMPLETE
+  AWS::CloudWatch::Alarm                 DeadLetterAlarm                  CREATE_COMPLETE
+  AWS::Lambda::EventInvokeConfig         EtlAsyncInvokeConfig             CREATE_COMPLETE
+  AWS::SQS::Queue                        EtlDeadLetterQueue               CREATE_COMPLETE
+  AWS::CloudWatch::Alarm                 EtlErrorsAlarm                   CREATE_COMPLETE
+  AWS::Lambda::Function                  EtlFunction                      CREATE_COMPLETE
+  AWS::Logs::LogGroup                    EtlLogGroup                      CREATE_COMPLETE
+  AWS::IAM::Role                         EtlRole                          CREATE_COMPLETE
+  AWS::CloudWatch::Alarm                 RejectedDatasetsAlarm            CREATE_COMPLETE
+  AWS::Lambda::Permission                S3InvokePermission               CREATE_COMPLETE
+tagged resources (Project=f1-cloud-analytics-platform): 19
+  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-app/411e1a10-c4e6-11f1-873b-1225c12ab7e7
+  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-network/147db1a0-c4e6-11f1-b2e3-12fffe53b205
+  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-storage/01e4a580-c4e6-11f1-aeb3-0afff6af3b59
+  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-datasets-rejected
+  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-dlq-not-empty
+  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-errors
+  arn:aws:dynamodb:us-east-1:1234****9012:table/f1cap-pipeline-runs
+  arn:aws:ec2:us-east-1:1234****9012:route-table/rtb-075201aa2314bcc83
+  arn:aws:ec2:us-east-1:1234****9012:security-group/sg-00844054bb7980bdb
+  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-00110e9abe6e5b42d
+  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-0db21e240e38ad84d
+  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0904e8577bb898ffb
+  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0e9a5b7937f70893a
+  arn:aws:ec2:us-east-1:1234****9012:vpc/vpc-0d0febe052bc78615
+  arn:aws:lambda:us-east-1:1234****9012:function:f1cap-race-etl
+  arn:aws:logs:us-east-1:1234****9012:log-group:/aws/lambda/f1cap-race-etl
+  arn:aws:s3:::f1cap-datalake-1234****9012-us-east-1
+  arn:aws:sns:us-east-1:1234****9012:f1cap-alerts
+  arn:aws:sqs:us-east-1:1234****9012:f1cap-race-etl-dlq
+created outside CloudFormation: S3 bucket notification (deploy.py), budget 'f1cap-credit-usage' (deploy.py)
+s3 artifacts: 2 object versions, 54 KiB
+s3 curated: 144 object versions, 237 KiB
+s3 processed: 48 object versions, 2529 KiB
+s3 processed (noncurrent): 1 object versions, 0 KiB
+s3 raw: 96 object versions, 9003 KiB
+s3 raw (noncurrent): 4 object versions, 390 KiB
+s3 total stored: 11.93 MiB (~USD 0.00027/month at USD 0.023/GB-month)
+pipeline runs: 24 datasets, {'SUCCEEDED': 24}
+datasets needing >1 attempt: none
+ETL duration ms: min 884, median 1091, max 1278
+datasets with data-quality warnings: 18
+```

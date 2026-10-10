@@ -1,0 +1,100 @@
+# F1 Cloud Analytics Platform
+
+A cloud-native Formula 1 analytics platform on AWS. The data path is:
+
+1. Race data is validated locally.
+2. It lands in a private S3 data lake.
+3. An event-driven Lambda ETL processes it, guarded by a DynamoDB idempotency table.
+4. The ETL publishes curated datasets.
+5. DuckDB queries those datasets, and a static dashboard presents them.
+
+Everything is monitored, alarmed and recoverable. The constraint was a **zero additional-cost** target on an AWS Free-plan account.
+
+**Status: deployed in `us-east-1`. The full 2025 season (24 races) is processed in AWS, plus 5.7 GB of telemetry processed locally. 85 unit tests, 6 live integration tests and 43 live configuration checks pass.**
+
+```text
+local CSVs ─ingest─► S3 raw/ ─_manifest.json event─► Lambda (private VPC, 2 AZs) ─► S3 processed/ + curated/
+                                                       │  └─ DynamoDB run status (idempotency)
+                                                       └─ CloudWatch logs + EMF metrics ─► 3 alarms ─► SNS email
+                                                          └─ failures after 2 retries ─► SQS DLQ
+S3 curated/ ─sync─► DuckDB views ─► dist/dashboard.html (static, offline) · app/api.py (HA reference tier)
+```
+
+## Quick start
+
+```bash
+python -m venv .venv && .venv/Scripts/python -m pip install -r requirements-dev.txt
+python -m pytest                                   # 85 passed, 6 skipped (live tests are opt-in)
+
+# Local only - no AWS needed
+python scripts/ingest.py --target local && python scripts/run_local_pipeline.py
+python app/dashboard.py --lake local_lake          # open dist/dashboard.html
+
+# AWS (read docs/aws-provisioning-guide.md first)
+python scripts/preflight.py && python scripts/deploy.py
+python scripts/ingest.py --target s3 --all --source <path-to>/data/raw
+python scripts/validate_live.py
+python scripts/sync_curated.py && python app/dashboard.py
+```
+
+## What is where
+
+| Implemented and deployed | Implemented locally | Simulated / reference only |
+|---|---|---|
+| S3 data lake (private, SSE-S3, versioned, TLS-only) | DuckDB analytics views | ALB + EC2 Auto Scaling across 2 AZs (`infra/reference/production-ha.yaml`) |
+| Lambda ETL in a private VPC (no IGW/NAT) with gateway endpoints | static dashboard | health-check, replacement and scale-out simulation (`scripts/simulate_ha.py`) |
+| DynamoDB idempotency/status table | telemetry driving-style processing | Multi-AZ RDS (optional in the reference template) |
+| SQS DLQ, CloudWatch logs/metrics, 3 alarms, SNS email | stateless API with `/health` | Region failover (documented procedure) |
+| Credit-usage budget (gross spend alert) | | Power BI connection (documented) |
+
+## Key results
+
+* **Championship standings match the reference PostgreSQL warehouse exactly** for all 21 drivers (Grand Prix points).
+* Lambda processing takes ~1.1 s per race. Manifest upload to curated output takes ~4 s.
+* **Least privilege is proven with the IAM policy simulator.** The ETL can't write its own input zone, so it can't trigger itself.
+* **The rejection path was verified live:** a malformed dataset was REJECTED, a rejection report was written, and the alarm fired and published to SNS.
+* **The DR drill passed live:** a deleted object was restored byte-identical, and the status table was rebuilt from S3.
+* Real data-quality issues are handled explicitly and documented:
+  * safety-car pit-lane passes vs pit stops;
+  * missing tyre data in 2025 Miami;
+  * wet-race outlier thresholds.
+
+## Cost
+
+| | |
+|---|---|
+| Out-of-pocket | **₹0** (Free plan) |
+| Metered, credit-funded | S3 only, ≈ $0.0003/month storage; < $0.02 estimated through plan end |
+| Production HA tier, if deployed | ≈ $128–156/month, which is why it is a reference template |
+
+Details: [docs/cost-report.md](docs/cost-report.md), [docs/region-comparison.md](docs/region-comparison.md).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Final report](docs/final-report.md) | consolidated report for submission |
+| [Project overview](docs/project-overview.md) | goals, scope, technology choices |
+| [Architecture](docs/architecture.md) | diagrams, modules, data flow, data model, networking, deployment model |
+| [Region comparison](docs/region-comparison.md) | us-east-1 vs us-east-2 vs ap-south-1 |
+| [AWS provisioning guide](docs/aws-provisioning-guide.md) | step-by-step deploy, validate, clean up |
+| [Security](docs/security.md) | IAM, encryption, network, secrets, threats |
+| [Cost report](docs/cost-report.md) | allowances, estimates, safeguards, uncertainty |
+| [Load balancing and scaling](docs/load-balancing-and-scaling.md) | serverless scaling, HA reference, simulation |
+| [Monitoring and operations](docs/monitoring-and-operations.md) | metrics, alarms, runbook |
+| [Backup and disaster recovery](docs/backup-and-disaster-recovery.md) | RPO/RTO, scenarios, drills |
+| [Testing and validation](docs/testing-and-validation.md) | results, coverage, failures found |
+| [Evidence](docs/evidence/) | deployment log, live validation, test output, pricing, HA simulation |
+
+## Cleanup
+
+```bash
+python scripts/cleanup.py                                    # dry run
+python scripts/cleanup.py --execute --confirm <bucket-name> --delete-data
+```
+
+**Note:** this AWS account is on the Free plan, which closes automatically on 2027-02-27 unless upgraded.
+
+## Data source
+
+Race data was originally extracted with [FastF1](https://github.com/theOehrly/Fast-F1) by the reference project. It is used for educational purposes.
