@@ -97,7 +97,9 @@ function ProgressionChart({ rows }: { rows: ProgressionRow[] }) {
               return `Round ${round} · ${row?.race ?? ""}`;
             }} valueFormat={(v) => `${num(v)} pts`} />} />
             {drivers.map((d, i) => (
-              <Line key={d} type="monotone" dataKey={d} name={d} stroke={SERIES[i]} strokeWidth={2} dot={false}
+              // Linear segments: a smoothed curve would invent values between rounds.
+              <Line key={d} type="linear" dataKey={d} name={d} stroke={SERIES[i]} strokeWidth={2}
+                dot={data.length <= 8 ? { r: 3, strokeWidth: 0, fill: SERIES[i] } : false}
                 activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} isAnimationActive={false} />
             ))}
           </LineChart>

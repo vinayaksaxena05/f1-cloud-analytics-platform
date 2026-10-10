@@ -116,6 +116,44 @@ def stack_resources(cfn, name: str) -> list[dict[str, str]]:
     return [r for page in paginator.paginate(StackName=name) for r in page["StackResourceSummaries"]]
 
 
+def plan_stack(cfn, name: str, template_path: Path, parameters: dict[str, str],
+               tags: dict[str, str], capabilities: list[str] | None = None) -> list[dict[str, str]]:
+    """Describe what deploy_stack would change, without changing anything.
+
+    Creates a change set, reads it, and deletes it. Change sets are free and do
+    not touch resources. Returns [] when the stack is unchanged.
+    """
+    template = load_template(template_path)
+    violations = cost_guard_violations(template)
+    if violations:
+        raise RuntimeError(f"cost guard refused {template_path.name}: {violations}")
+    status = stack_status(cfn, name)
+    if status is None:
+        return [{"stack": name, "action": "CreateStack", "resource": "(entire stack)", "type": "", "replacement": ""}]
+    change_set_name = f"{name}-plan-{int(time.time())}"
+    cfn.create_change_set(
+        StackName=name, ChangeSetName=change_set_name, ChangeSetType="UPDATE",
+        TemplateBody=template_path.read_text(encoding="utf-8"),
+        Parameters=[{"ParameterKey": k, "ParameterValue": str(v)} for k, v in parameters.items()],
+        Tags=[{"Key": k, "Value": v} for k, v in tags.items()], Capabilities=capabilities or [],
+    )
+    try:
+        cfn.get_waiter("change_set_create_complete").wait(
+            StackName=name, ChangeSetName=change_set_name, WaiterConfig={"Delay": 5, "MaxAttempts": 60})
+        changes = cfn.describe_change_set(StackName=name, ChangeSetName=change_set_name)["Changes"]
+    except Exception:
+        reason = cfn.describe_change_set(StackName=name, ChangeSetName=change_set_name).get("StatusReason", "")
+        if "didn't contain changes" in reason or "No updates are to be performed" in reason:
+            changes = []
+        else:
+            raise RuntimeError(f"plan for {name} failed: {reason}")
+    finally:
+        cfn.delete_change_set(StackName=name, ChangeSetName=change_set_name)
+    return [{"stack": name, "action": c["ResourceChange"]["Action"],
+             "resource": c["ResourceChange"]["LogicalResourceId"], "type": c["ResourceChange"]["ResourceType"],
+             "replacement": str(c["ResourceChange"].get("Replacement", ""))} for c in changes]
+
+
 def deploy_stack(cfn, name: str, template_path: Path, parameters: dict[str, str],
                  tags: dict[str, str], capabilities: list[str] | None = None) -> list[str]:
     """Create or update a stack through a change set. Returns a change summary."""

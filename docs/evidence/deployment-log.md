@@ -495,3 +495,46 @@ datasets needing >1 attempt: none
 ETL duration ms: min 884, median 1091, max 1278
 datasets with data-quality warnings: 18
 ```
+
+## 2026-10-10 21:37:57 UTC - deploy plan (read-only)
+
+```text
+has_changes=False
+stack_changes=0
+lambda_code_change=no
+risky=0
+```
+
+## 2026-10-10 21:43:40 UTC - preflight (PASS)
+
+```text
+[PASS] identity: account 1234****9012, principal user/<iam-user>
+[PASS] region: us-east-1
+[PASS] account plan: FREE / ACTIVE, credits 179.74 USD, plan ends in 139 days (Free plan accounts close at expiry unless upgraded)
+[PASS] lambda limits: concurrency 10 (reserved concurrency not possible below 100; bounded by account limit), max zipped code 50 MB
+[PASS] cost guard storage: 3 resources, all on the zero-cost allowlist
+[PASS] template storage: valid
+[PASS] cost guard network: 9 resources, all on the zero-cost allowlist
+[PASS] template network: valid
+[PASS] cost guard app: 11 resources, all on the zero-cost allowlist
+[PASS] template app: valid
+[PASS] alarm budget: 3 alarms after deploy in us-east-1 (free tier 10)
+[PASS] stack f1cap-storage: CREATE_COMPLETE
+[PASS] stack f1cap-network: CREATE_COMPLETE
+[PASS] stack f1cap-app: CREATE_COMPLETE
+[PASS] bucket name: exists, owned by this account and managed by our stack
+[PASS] dynamodb table: exists and managed by our stack
+[PASS] lambda function: exists and managed by our stack
+[PASS] sqs queue: exists and managed by our stack
+[PASS] log group: managed by our stack
+[PASS] sns topic: managed by our stack
+```
+
+## 2026-10-10 21:43:56 UTC - deploy plan (read-only)
+
+```text
+has_changes=False
+stack_changes=0
+lambda_code_change=no
+risky=0
+```

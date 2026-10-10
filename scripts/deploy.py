@@ -18,14 +18,15 @@ appears in source control or logs.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 
 from botocore.exceptions import ClientError
 
-from _cfn import TEMPLATES, deploy_stack, stack_outputs
+from _cfn import TEMPLATES, deploy_stack, plan_stack, stack_outputs, stack_status
 from _common import ROOT, Names, append_evidence, load_config, setup_logging
-from package_lambda import build_zip, upload
+from package_lambda import artifact_key, build_zip, upload
 
 from etl.aws import client
 
@@ -108,11 +109,86 @@ def ensure_credit_budget(names: Names, email: str) -> str:
     return f"budget {name}: created (gross spend incl. credit-covered, alert > USD 0.10)"
 
 
+def storage_params(names: Names, limits: dict) -> dict:
+    return {"BucketName": names.bucket, "StatusTableName": names.status_table,
+            "NoncurrentVersionDays": limits["noncurrent_version_days"],
+            "StatusTableRcu": limits["status_table_rcu"], "StatusTableWcu": limits["status_table_wcu"]}
+
+
+def network_params(names: Names) -> dict:
+    return {"BucketName": names.bucket, "StatusTableName": names.status_table}
+
+
+def app_params(names: Names, limits: dict, network: dict, code_key: str, email: str) -> dict:
+    return {"BucketName": names.bucket, "StatusTableName": names.status_table, "FunctionName": names.etl_function,
+            "CodeS3Key": code_key, "SubnetIds": network["PrivateSubnetIds"],
+            "SecurityGroupId": network["LambdaSecurityGroupId"], "DlqName": names.dlq,
+            "AlertsTopicName": names.alerts_topic, "AlertEmail": email, "MemorySize": limits["lambda_memory_mb"],
+            "TimeoutSeconds": limits["lambda_timeout_s"], "LogRetentionDays": limits["log_retention_days"],
+            "MaxRawFileMb": limits["max_raw_file_mb"]}
+
+
+def plan(cfn, names: Names, config: dict, email: str, as_json: bool) -> int:
+    """Read-only deployment plan: change sets are created, described and deleted."""
+    limits = config["limits"]
+    tags = names.tags
+    changes = []
+    changes += plan_stack(cfn, names.stacks["storage"], TEMPLATES["storage"], storage_params(names, limits), tags)
+    changes += plan_stack(cfn, names.stacks["network"], TEMPLATES["network"], network_params(names), tags)
+    lambda_change = None
+    if stack_status(cfn, names.stacks["app"]):
+        network = stack_outputs(cfn, names.stacks["network"])
+        current = {p["ParameterKey"]: p.get("ParameterValue") for p in
+                   cfn.describe_stacks(StackName=names.stacks["app"])["Stacks"][0].get("Parameters", [])}
+        _, digest = build_zip()
+        new_key = artifact_key(config, digest)
+        if new_key != current.get("CodeS3Key"):
+            lambda_change = {"from": current.get("CodeS3Key"), "to": new_key}
+        # Plan infra with the currently deployed code key so a not-yet-uploaded
+        # artifact doesn't mask (or fail) the infrastructure diff.
+        changes += plan_stack(cfn, names.stacks["app"], TEMPLATES["app"],
+                              app_params(names, limits, network, current.get("CodeS3Key", ""), email), tags,
+                              capabilities=["CAPABILITY_IAM"])
+    else:
+        changes += [{"stack": names.stacks["app"], "action": "CreateStack", "resource": "(entire stack)",
+                     "type": "", "replacement": ""}]
+    s3 = client("s3", names.region)
+    notification = s3.get_bucket_notification_configuration(Bucket=names.bucket).get("LambdaFunctionConfigurations", [])
+    budget_ok = True
+    try:
+        client("budgets", "us-east-1").describe_budget(AccountId=names.account_id, BudgetName=names.credit_budget)
+    except ClientError:
+        budget_ok = False
+    result = {
+        "stack_changes": changes, "lambda_code_change": lambda_change,
+        "bucket_notification": "present" if notification else "missing (will be configured)",
+        "credit_budget": "present" if budget_ok else "missing (will be created)",
+        "risky": [c for c in changes if c["action"] in {"Remove", "CreateStack"} or c["replacement"] in {"True", "Conditional"}],
+    }
+    result["has_changes"] = bool(changes or lambda_change or not notification or not budget_ok)
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print("DEPLOYMENT PLAN (read-only)")
+        for c in changes:
+            print(f"  {c['stack']}: {c['action']} {c['resource']} ({c['type']}) replacement={c['replacement'] or '-'}")
+        print(f"  lambda code: {'update ' + lambda_change['to'] if lambda_change else 'unchanged'}")
+        print(f"  bucket notification: {result['bucket_notification']}")
+        print(f"  credit budget: {result['credit_budget']}")
+        print("  RESULT: " + ("changes pending" if result["has_changes"] else "nothing to deploy"))
+    append_evidence("deploy plan (read-only)", [
+        f"has_changes={result['has_changes']}", f"stack_changes={len(changes)}",
+        f"lambda_code_change={'yes' if lambda_change else 'no'}", f"risky={len(result['risky'])}"])
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Deploy the F1 Cloud Analytics Platform.")
     parser.add_argument("--alert-email-from-budget", default="No-spend Budget",
                         help="Existing budget whose email subscriber receives alerts ('' to disable)")
     parser.add_argument("--skip-preflight", action="store_true")
+    parser.add_argument("--plan", action="store_true", help="Show what would change; change nothing")
+    parser.add_argument("--json", action="store_true", help="With --plan: machine-readable output")
     args = parser.parse_args()
     setup_logging()
     config = load_config()
@@ -128,41 +204,21 @@ def main() -> int:
 
     cfn = client("cloudformation", names.region)
     tags = names.tags
+    email = budget_email(names, args.alert_email_from_budget) if args.alert_email_from_budget else ""
 
-    log += deploy_stack(cfn, names.stacks["storage"], TEMPLATES["storage"], {
-        "BucketName": names.bucket,
-        "StatusTableName": names.status_table,
-        "NoncurrentVersionDays": limits["noncurrent_version_days"],
-        "StatusTableRcu": limits["status_table_rcu"],
-        "StatusTableWcu": limits["status_table_wcu"],
-    }, tags)
+    if args.plan:
+        return plan(cfn, names, config, email, args.json)
 
-    log += deploy_stack(cfn, names.stacks["network"], TEMPLATES["network"], {
-        "BucketName": names.bucket, "StatusTableName": names.status_table,
-    }, tags)
+    log += deploy_stack(cfn, names.stacks["storage"], TEMPLATES["storage"], storage_params(names, limits), tags)
+    log += deploy_stack(cfn, names.stacks["network"], TEMPLATES["network"], network_params(names), tags)
     network = stack_outputs(cfn, names.stacks["network"])
 
     data, digest = build_zip()
     code_key = upload(config, data, digest)
     log.append(f"lambda package: {len(data)} bytes, key {code_key}")
-
-    email = budget_email(names, args.alert_email_from_budget) if args.alert_email_from_budget else ""
     log.append(f"alert email: {'configured from budget subscriber (redacted)' if email else 'none'}")
-    log += deploy_stack(cfn, names.stacks["app"], TEMPLATES["app"], {
-        "BucketName": names.bucket,
-        "StatusTableName": names.status_table,
-        "FunctionName": names.etl_function,
-        "CodeS3Key": code_key,
-        "SubnetIds": network["PrivateSubnetIds"],
-        "SecurityGroupId": network["LambdaSecurityGroupId"],
-        "DlqName": names.dlq,
-        "AlertsTopicName": names.alerts_topic,
-        "AlertEmail": email,
-        "MemorySize": limits["lambda_memory_mb"],
-        "TimeoutSeconds": limits["lambda_timeout_s"],
-        "LogRetentionDays": limits["log_retention_days"],
-        "MaxRawFileMb": limits["max_raw_file_mb"],
-    }, tags, capabilities=["CAPABILITY_IAM"])
+    log += deploy_stack(cfn, names.stacks["app"], TEMPLATES["app"],
+                        app_params(names, limits, network, code_key, email), tags, capabilities=["CAPABILITY_IAM"])
     app = stack_outputs(cfn, names.stacks["app"])
 
     log.append(configure_bucket_notification(names, app["FunctionArn"], config))
