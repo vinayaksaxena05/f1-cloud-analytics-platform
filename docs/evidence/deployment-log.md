@@ -538,3 +538,17 @@ stack_changes=0
 lambda_code_change=no
 risky=0
 ```
+
+## 2026-10-10 22:02:39 UTC - APEX frontend + local runtime verification
+
+```text
+No AWS resources created for APEX. deploy-apex.ps1 plan: no stack changes, Lambda package matches repo, notification + budget present -> nothing deployed.
+run-apex.ps1 (cloud): tooling OK; identity 1234****9012 user/<iam-user>; region us-east-1; 3 stacks CREATE_COMPLETE;
+  bucket 24 race_results partitions; Lambda Active/Successful; table ACTIVE 2/2; DLQ 0; 3 alarms OK; S3 mirror 24/24 races verified.
+run-apex.ps1 second invocation: detected live tracked processes, started no duplicates.
+check-apex.ps1: PASSED (read-only). 6 curated datasets x 24 partitions; 24 run markers; Lambda 24h: 34 invocations, 0 errors, 0 throttles; 24/24 SUCCEEDED.
+stop-apex.ps1: stopped tracked process trees; server processes 3 -> 0; second stop no-op.
+demo mode: meta.verified=false + warning on every response; /api/pipeline/operations -> 503 aws_not_used_in_demo.
+no-credential paths: bogus profile -> "The config profile (...) could not be found"; invalid key -> InvalidClientTokenId; exit 2, cloud never reported healthy.
+tests: backend 121 passed / 6 live skipped; live 6 passed; frontend 17 passed; tsc clean.
+```

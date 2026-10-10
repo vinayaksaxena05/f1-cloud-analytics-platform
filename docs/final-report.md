@@ -145,6 +145,23 @@ Details, including the defects found and fixed during development, are in [testi
 * CI on GitHub Actions running the unit suite and `cfn` validation.
 * An IAM Identity Center deployment role instead of a long-lived IAM user.
 
+## 9a. APEX: interactive product layer
+
+A React, Vite and TypeScript frontend (Overview, Telemetry Lab, Race Intelligence, Pipeline Operations, Dataset Explorer) runs on a **local FastAPI service** that reads the deployed resources read-only:
+
+* an S3 curated/processed mirror;
+* the DynamoDB run status;
+* Lambda, SQS, CloudWatch and SNS describe calls;
+* local DuckDB telemetry for distance-aligned lap traces.
+
+A local API was chosen because the platform had no read API, and adding one (API Gateway or a function URL) would have created a public endpoint and new resources. Every block shows the provenance of its data, and demo data is labelled "not production".
+
+`scripts/run-apex.ps1` starts everything with one command. It checks tools, AWS identity and region, and every deployed resource, then starts and tracks the processes without duplicates. `check-apex.ps1` is read-only. `deploy-apex.ps1` plans with change sets and deployed nothing because nothing had changed. `stop-apex.ps1` stops only what was started.
+
+Results: 21 API tests, 15 script tests, 17 frontend tests and a live run/check/stop cycle. Details and screenshots are in [apex-frontend.md](apex-frontend.md).
+
+![APEX Overview](images/apex-overview.png)
+
 ## 10. How to reproduce
 
 Follow [aws-provisioning-guide.md](aws-provisioning-guide.md):

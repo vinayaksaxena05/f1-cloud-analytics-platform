@@ -98,6 +98,9 @@ ASCII version (for plain-text viewers):
 | `app/analytics.py`, `app/sql/` | DuckDB typed views + analytical SQL views | local |
 | `app/dashboard.py` | Static HTML dashboard generator | local |
 | `app/api.py` | Stateless read-only HTTP API with `/health` (application tier of the HA reference) | local |
+| `app/apex_api/` | **APEX** local FastAPI service: S3 mirror, DynamoDB/ops reads, telemetry traces, provenance ([apex-frontend.md](apex-frontend.md)) | local (127.0.0.1) |
+| `frontend/` | **APEX** React + Vite + TypeScript interface (5 pages) | local browser |
+| `scripts/*-apex.ps1` | One-command Windows runtime: run, check, deploy (plan + confirm), stop | local |
 | `infra/cloudformation/*.yaml` | Deployed infrastructure (storage, network, app) | AWS |
 | `infra/reference/production-ha.yaml` | ALB + Auto Scaling + NAT + optional Multi-AZ RDS, **not deployed** | reference |
 | `scripts/` | Preflight, deploy, package, ingest, smoke test, validation, inventory, cleanup, DR tools | local |

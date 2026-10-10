@@ -4,7 +4,9 @@
 
 | Suite | Command | Result |
 |---|---|---|
-| Unit + component (local, moto) | `python -m pytest` | **85 passed, 6 skipped** (the skipped tests are the live suite, which is opt-in) |
+| Unit + component (local, moto) | `python -m pytest` | **121 passed, 6 skipped** (85 platform + 21 APEX API + 15 PowerShell; the skipped tests are the live suite, which is opt-in) |
+| APEX frontend | `cd frontend && npm test` / `npx tsc -b` | **17 passed** / typecheck clean |
+| APEX runtime (live) | `run-apex.ps1`, `check-apex.ps1`, `deploy-apex.ps1`, `stop-apex.ps1` | all checks OK; no duplicate servers; plan "nothing to deploy"; clean stop. See [apex-frontend.md §9](apex-frontend.md#9-live-verification-2026-10-10) |
 | Live AWS integration | `F1CAP_LIVE_TESTS=1 python -m pytest -m live` | **6 passed** |
 | Live configuration validation | `python scripts/validate_live.py` | **43 passed, 0 failed** |
 | Live smoke test incl. rejection path | `python scripts/smoke_test.py --malformed --cleanup` | **PASS** |

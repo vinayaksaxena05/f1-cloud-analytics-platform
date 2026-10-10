@@ -10,7 +10,7 @@ A cloud-native Formula 1 analytics platform on AWS. The data path is:
 
 Everything is monitored, alarmed and recoverable. The constraint was a **zero additional-cost** target on an AWS Free-plan account.
 
-**Status: deployed in `us-east-1`. The full 2025 season (24 races) is processed in AWS, plus 5.7 GB of telemetry processed locally. 85 unit tests, 6 live integration tests and 43 live configuration checks pass.**
+**Status: deployed in `us-east-1`. The full 2025 season (24 races) is processed in AWS, plus 5.7 GB of telemetry processed locally. 121 backend tests, 17 frontend tests, 6 live integration tests and 43 live configuration checks pass. APEX (frontend, local API and Windows launcher) runs on the live data.**
 
 ```text
 local CSVs ─ingest─► S3 raw/ ─_manifest.json event─► Lambda (private VPC, 2 AZs) ─► S3 processed/ + curated/
@@ -20,11 +20,25 @@ local CSVs ─ingest─► S3 raw/ ─_manifest.json event─► Lambda (private
 S3 curated/ ─sync─► DuckDB views ─► dist/dashboard.html (static, offline) · app/api.py (HA reference tier)
 ```
 
-## Quick start
+## APEX: the interactive app (one command)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run-apex.ps1      # start (checks AWS, builds if needed, opens browser)
+powershell -ExecutionPolicy Bypass -File .\scripts\check-apex.ps1    # read-only health check
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy-apex.ps1   # plan + confirm; deploys only real changes
+powershell -ExecutionPolicy Bypass -File .\scripts\stop-apex.ps1     # stop only what run-apex started
+```
+
+APEX is a React, Vite and TypeScript cockpit with five pages: **Overview, Telemetry Lab, Race Intelligence, Pipeline Operations and Dataset Explorer**. It sits on a local FastAPI service that reads the deployed S3, DynamoDB, Lambda, SQS and CloudWatch resources read-only, plus the local telemetry, and creates no AWS resources. Every block shows where its data came from. `-Mode demo` runs a clearly labelled local demo without AWS. See [docs/apex-frontend.md](docs/apex-frontend.md).
+
+![APEX Telemetry Lab](docs/images/apex-telemetry.png)
+
+## Quick start (pipeline and scripts)
 
 ```bash
 python -m venv .venv && .venv/Scripts/python -m pip install -r requirements-dev.txt
-python -m pytest                                   # 85 passed, 6 skipped (live tests are opt-in)
+python -m pytest                                   # 121 passed, 6 skipped (live tests are opt-in)
+cd frontend && npm ci && npm test && cd ..          # 17 frontend tests
 
 # Local only - no AWS needed
 python scripts/ingest.py --target local && python scripts/run_local_pipeline.py
@@ -74,6 +88,7 @@ Details: [docs/cost-report.md](docs/cost-report.md), [docs/region-comparison.md]
 | Document | Contents |
 |---|---|
 | [Final report](docs/final-report.md) | consolidated report for submission |
+| [APEX frontend & runtime](docs/apex-frontend.md) | pages, local API, endpoints, provenance, launcher scripts, security, verification |
 | [Project overview](docs/project-overview.md) | goals, scope, technology choices |
 | [Architecture](docs/architecture.md) | diagrams, modules, data flow, data model, networking, deployment model |
 | [Region comparison](docs/region-comparison.md) | us-east-1 vs us-east-2 vs ap-south-1 |
