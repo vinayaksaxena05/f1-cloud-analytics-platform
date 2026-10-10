@@ -154,3 +154,128 @@ FAIL Monitoring/email subscription confirmed
 PASS Cost/credit-usage budget
 full report: docs/evidence/live-validation.md
 ```
+
+## 2026-10-10 20:29:53 UTC - ingest
+
+```text
+command: python scripts/ingest.py --target s3 --all --source D:/Projects/formula1-data-analysis/data/raw
+target: s3://f1cap-datalake-1234****9012-us-east-1
+summary: {'uploaded': 23, 'unchanged': 1, 'rejected': 0, 'missing': 0}
+australian: uploaded (4 object(s) written)
+chinese: uploaded (4 object(s) written)
+japanese: uploaded (4 object(s) written)
+bahrain: uploaded (4 object(s) written)
+saudi_arabian: uploaded (4 object(s) written)
+miami: uploaded (4 object(s) written)
+emilia_romagna: uploaded (4 object(s) written)
+monaco: uploaded (4 object(s) written)
+spanish: uploaded (4 object(s) written)
+canadian: uploaded (4 object(s) written)
+austrian: uploaded (4 object(s) written)
+british: uploaded (4 object(s) written)
+belgian: uploaded (4 object(s) written)
+hungarian: uploaded (4 object(s) written)
+dutch: uploaded (4 object(s) written)
+italian: uploaded (4 object(s) written)
+azerbaijan: uploaded (4 object(s) written)
+singapore: uploaded (4 object(s) written)
+united_states: uploaded (4 object(s) written)
+mexico_city: uploaded (4 object(s) written)
+sao_paulo: uploaded (4 object(s) written)
+las_vegas: uploaded (4 object(s) written)
+qatar: uploaded (4 object(s) written)
+abu_dhabi: unchanged (0 object(s) written)
+```
+
+## 2026-10-10 20:30:28 UTC - inventory
+
+```text
+stack f1cap-storage: CREATE_COMPLETE
+  AWS::S3::Bucket                        DataLakeBucket                   CREATE_COMPLETE
+  AWS::S3::BucketPolicy                  DataLakeBucketPolicy             CREATE_COMPLETE
+  AWS::DynamoDB::Table                   StatusTable                      CREATE_COMPLETE
+stack f1cap-network: CREATE_COMPLETE
+  AWS::EC2::VPCEndpoint                  DynamoDbGatewayEndpoint          CREATE_COMPLETE
+  AWS::EC2::SecurityGroup                LambdaSecurityGroup              CREATE_COMPLETE
+  AWS::EC2::RouteTable                   PrivateRouteTable                CREATE_COMPLETE
+  AWS::EC2::Subnet                       PrivateSubnetA                   CREATE_COMPLETE
+  AWS::EC2::Subnet                       PrivateSubnetB                   CREATE_COMPLETE
+  AWS::EC2::VPCEndpoint                  S3GatewayEndpoint                CREATE_COMPLETE
+  AWS::EC2::SubnetRouteTableAssociation  SubnetARouteTableAssociation     CREATE_COMPLETE
+  AWS::EC2::SubnetRouteTableAssociation  SubnetBRouteTableAssociation     CREATE_COMPLETE
+  AWS::EC2::VPC                          Vpc                              CREATE_COMPLETE
+stack f1cap-app: CREATE_COMPLETE
+  AWS::SNS::Subscription                 AlertsEmailSubscription          CREATE_COMPLETE
+  AWS::SNS::Topic                        AlertsTopic                      CREATE_COMPLETE
+  AWS::CloudWatch::Alarm                 DeadLetterAlarm                  CREATE_COMPLETE
+  AWS::Lambda::EventInvokeConfig         EtlAsyncInvokeConfig             CREATE_COMPLETE
+  AWS::SQS::Queue                        EtlDeadLetterQueue               CREATE_COMPLETE
+  AWS::CloudWatch::Alarm                 EtlErrorsAlarm                   CREATE_COMPLETE
+  AWS::Lambda::Function                  EtlFunction                      CREATE_COMPLETE
+  AWS::Logs::LogGroup                    EtlLogGroup                      CREATE_COMPLETE
+  AWS::IAM::Role                         EtlRole                          CREATE_COMPLETE
+  AWS::CloudWatch::Alarm                 RejectedDatasetsAlarm            CREATE_COMPLETE
+  AWS::Lambda::Permission                S3InvokePermission               CREATE_COMPLETE
+tagged resources (Project=f1-cloud-analytics-platform): 19
+  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-app/411e1a10-c4e6-11f1-873b-1225c12ab7e7
+  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-network/147db1a0-c4e6-11f1-b2e3-12fffe53b205
+  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-storage/01e4a580-c4e6-11f1-aeb3-0afff6af3b59
+  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-datasets-rejected
+  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-dlq-not-empty
+  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-errors
+  arn:aws:dynamodb:us-east-1:1234****9012:table/f1cap-pipeline-runs
+  arn:aws:ec2:us-east-1:1234****9012:route-table/rtb-075201aa2314bcc83
+  arn:aws:ec2:us-east-1:1234****9012:security-group/sg-00844054bb7980bdb
+  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-00110e9abe6e5b42d
+  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-0db21e240e38ad84d
+  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0904e8577bb898ffb
+  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0e9a5b7937f70893a
+  arn:aws:ec2:us-east-1:1234****9012:vpc/vpc-0d0febe052bc78615
+  arn:aws:lambda:us-east-1:1234****9012:function:f1cap-race-etl
+  arn:aws:logs:us-east-1:1234****9012:log-group:/aws/lambda/f1cap-race-etl
+  arn:aws:s3:::f1cap-datalake-1234****9012-us-east-1
+  arn:aws:sns:us-east-1:1234****9012:f1cap-alerts
+  arn:aws:sqs:us-east-1:1234****9012:f1cap-race-etl-dlq
+created outside CloudFormation: S3 bucket notification (deploy.py), budget 'f1cap-credit-usage' (deploy.py)
+s3 artifacts: 2 object versions, 54 KiB
+s3 curated: 120 object versions, 196 KiB
+s3 processed: 48 object versions, 2529 KiB
+s3 processed (noncurrent): 1 object versions, 0 KiB
+s3 raw: 96 object versions, 9003 KiB
+s3 raw (noncurrent): 4 object versions, 390 KiB
+s3 total stored: 11.89 MiB (~USD 0.00027/month at USD 0.023/GB-month)
+pipeline runs: 24 datasets, {'SUCCEEDED': 24}
+datasets needing >1 attempt: none
+ETL duration ms: min 884, median 1104, max 1278
+datasets with data-quality warnings: 18
+```
+
+## 2026-10-10 20:35:17 UTC - telemetry processing
+
+```text
+command: python scripts/process_telemetry.py --races australian chinese japanese bahrain saudi_arabian miami emilia_romagna monaco spanish canadian austrian british belgian hungarian dutch italian azerbaijan singapore united_states mexico_city sao_paulo las_vegas qatar abu_dhabi --target s3 --source D:/Projects/formula1-data-analysis/data/raw
+australian: 19 drivers from 156 MiB telemetry in 2.2s; curated output written
+chinese: 20 drivers from 163 MiB telemetry in 1.4s; curated output written
+japanese: 20 drivers from 155 MiB telemetry in 1.3s; curated output written
+bahrain: 20 drivers from 179 MiB telemetry in 1.4s; curated output written
+saudi_arabian: 20 drivers from 139 MiB telemetry in 1.3s; curated output written
+miami: 20 drivers from 149 MiB telemetry in 1.4s; curated output written
+emilia_romagna: 20 drivers from 165 MiB telemetry in 1.4s; curated output written
+monaco: 20 drivers from 176 MiB telemetry in 1.6s; curated output written
+spanish: 19 drivers from 160 MiB telemetry in 1.8s; curated output written
+canadian: 20 drivers from 166 MiB telemetry in 1.3s; curated output written
+austrian: 19 drivers from 129 MiB telemetry in 1.4s; curated output written
+british: 19 drivers from 147 MiB telemetry in 1.4s; curated output written
+belgian: 20 drivers from 162 MiB telemetry in 1.5s; curated output written
+hungarian: 20 drivers from 178 MiB telemetry in 1.6s; curated output written
+dutch: 20 drivers from 173 MiB telemetry in 1.7s; curated output written
+italian: 19 drivers from 128 MiB telemetry in 1.4s; curated output written
+azerbaijan: 20 drivers from 169 MiB telemetry in 1.6s; curated output written
+singapore: 20 drivers from 190 MiB telemetry in 1.4s; curated output written
+united_states: 20 drivers from 170 MiB telemetry in 1.5s; curated output written
+mexico_city: 20 drivers from 165 MiB telemetry in 1.6s; curated output written
+sao_paulo: 20 drivers from 155 MiB telemetry in 1.4s; curated output written
+las_vegas: 20 drivers from 138 MiB telemetry in 1.7s; curated output written
+qatar: 20 drivers from 149 MiB telemetry in 1.2s; curated output written
+abu_dhabi: 20 drivers from 164 MiB telemetry in 1.4s; curated output written
+```
