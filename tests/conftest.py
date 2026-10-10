@@ -14,11 +14,21 @@ sys.path.insert(0, str(ROOT / "scripts"))
 SAMPLE_DATA = ROOT / "sample_data"
 SEASON = 2025
 
-# moto and boto3 must never pick up real credentials or hit real endpoints in unit tests.
-for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
-    os.environ[name] = "testing"
-os.environ["AWS_DEFAULT_REGION"] = "us-east-1"
-os.environ.pop("AWS_PROFILE", None)
+LIVE = os.environ.get("F1CAP_LIVE_TESTS") == "1"
+
+if not LIVE:
+    # Unit tests must never pick up real credentials or hit real endpoints.
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        os.environ[name] = "testing"
+    os.environ["AWS_DEFAULT_REGION"] = "us-east-1"
+    os.environ.pop("AWS_PROFILE", None)
+
+
+def pytest_collection_modifyitems(config, items):
+    skip_live = pytest.mark.skip(reason="live AWS test: set F1CAP_LIVE_TESTS=1 to run")
+    for item in items:
+        if "live" in item.keywords and not LIVE:
+            item.add_marker(skip_live)
 
 
 def make_lap(

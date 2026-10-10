@@ -279,3 +279,112 @@ las_vegas: 20 drivers from 138 MiB telemetry in 1.7s; curated output written
 qatar: 20 drivers from 149 MiB telemetry in 1.2s; curated output written
 abu_dhabi: 20 drivers from 164 MiB telemetry in 1.4s; curated output written
 ```
+
+## 2026-10-10 20:47:56 UTC - alarm verification (from CloudWatch alarm history)
+
+```text
+f1cap-race-etl-datasets-rejected: INSUFFICIENT_DATA->OK 20:08:52 UTC; OK->ALARM 20:23:52 UTC; ALARM->OK 20:38:52 UTC
+action: "Successfully executed action arn:aws:sns:us-east-1:1234****9012:f1cap-alerts" at 20:23:52 UTC
+trigger: smoke_test.py --malformed (zz_smoke_malformed REJECTED) -> EMF DatasetsRejected=1
+SNS email subscription: confirmed by the user (exact confirmation time unknown);
+  delivery of this particular alarm email to the inbox was NOT verified by tooling.
+other alarms (errors, dlq-not-empty): never left OK - no Lambda errors, DLQ empty (verified).
+```
+
+## 2026-10-10 20:48:28 UTC - live validation (0 failed)
+
+```text
+PASS S3/default encryption
+PASS S3/block public access
+PASS S3/ACLs disabled
+PASS S3/versioning
+PASS S3/noncurrent version expiry
+PASS S3/TLS-only bucket policy
+PASS S3/event notification
+PASS S3/anonymous read denied
+PASS DynamoDB/billing mode
+PASS DynamoDB/capacity within free tier
+PASS DynamoDB/encryption at rest (no KMS fees)
+PASS DynamoDB/deletion protection
+PASS DynamoDB/PITR off (billed feature)
+PASS DynamoDB/no auto scaling (would add alarms)
+PASS Lambda/runtime/arch
+PASS Lambda/memory/timeout
+PASS Lambda/package size
+PASS Lambda/private subnets in 2 AZs
+PASS Lambda/async retries + DLQ
+PASS Lambda/no secrets in environment
+PASS Tagging/project tags on Lambda
+PASS Logs/retention
+PASS IAM/s3:GetObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/raw/2025/x/laps.csv
+PASS IAM/s3:PutObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/raw/2025/x/laps.csv
+PASS IAM/s3:PutObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/curated/2025/x/data.csv
+PASS IAM/s3:DeleteObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/curated/2025/x/data.csv
+PASS IAM/s3:GetObject on arn:aws:s3:::some-other-bucket/x
+PASS IAM/s3:PutBucketPolicy on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1
+PASS IAM/dynamodb:UpdateItem on arn:aws:dynamodb:us-east-1:<acct>:table/f1cap-pipeline-runs
+PASS IAM/dynamodb:Scan on arn:aws:dynamodb:us-east-1:<acct>:table/f1cap-pipeline-runs
+PASS IAM/dynamodb:DeleteTable on arn:aws:dynamodb:us-east-1:<acct>:table/f1cap-pipeline-runs
+PASS IAM/sqs:SendMessage on arn:aws:sqs:us-east-1:<acct>:f1cap-race-etl-dlq
+PASS IAM/iam:CreateUser on *
+PASS Network/no internet gateway
+PASS Network/no NAT gateway
+PASS Network/gateway endpoints only
+PASS Network/no default route to internet
+PASS Network/no Elastic IPs (public IPv4 is billed)
+PASS Monitoring/alarms wired to SNS
+PASS Monitoring/alarm count within free tier
+PASS Monitoring/custom metrics within free tier
+PASS Monitoring/email subscription confirmed
+PASS Cost/credit-usage budget
+full report: docs/evidence/live-validation.md
+```
+
+## 2026-10-10 20:49:13 UTC - live validation (0 failed)
+
+```text
+PASS S3/default encryption
+PASS S3/block public access
+PASS S3/ACLs disabled
+PASS S3/versioning
+PASS S3/noncurrent version expiry
+PASS S3/TLS-only bucket policy
+PASS S3/event notification
+PASS S3/anonymous read denied
+PASS DynamoDB/billing mode
+PASS DynamoDB/capacity within free tier
+PASS DynamoDB/encryption at rest (no KMS fees)
+PASS DynamoDB/deletion protection
+PASS DynamoDB/PITR off (billed feature)
+PASS DynamoDB/no auto scaling (would add alarms)
+PASS Lambda/runtime/arch
+PASS Lambda/memory/timeout
+PASS Lambda/package size
+PASS Lambda/private subnets in 2 AZs
+PASS Lambda/async retries + DLQ
+PASS Lambda/no secrets in environment
+PASS Tagging/project tags on Lambda
+PASS Logs/retention
+PASS IAM/s3:GetObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/raw/2025/x/laps.csv
+PASS IAM/s3:PutObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/raw/2025/x/laps.csv
+PASS IAM/s3:PutObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/curated/2025/x/data.csv
+PASS IAM/s3:DeleteObject on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1/curated/2025/x/data.csv
+PASS IAM/s3:GetObject on arn:aws:s3:::some-other-bucket/x
+PASS IAM/s3:PutBucketPolicy on arn:aws:s3:::f1cap-datalake-<acct>-us-east-1
+PASS IAM/dynamodb:UpdateItem on arn:aws:dynamodb:us-east-1:<acct>:table/f1cap-pipeline-runs
+PASS IAM/dynamodb:Scan on arn:aws:dynamodb:us-east-1:<acct>:table/f1cap-pipeline-runs
+PASS IAM/dynamodb:DeleteTable on arn:aws:dynamodb:us-east-1:<acct>:table/f1cap-pipeline-runs
+PASS IAM/sqs:SendMessage on arn:aws:sqs:us-east-1:<acct>:f1cap-race-etl-dlq
+PASS IAM/iam:CreateUser on *
+PASS Network/no internet gateway
+PASS Network/no NAT gateway
+PASS Network/gateway endpoints only
+PASS Network/no default route to internet
+PASS Network/no Elastic IPs (public IPv4 is billed)
+PASS Monitoring/alarms wired to SNS
+PASS Monitoring/alarm count within free tier
+PASS Monitoring/custom metrics within free tier
+PASS Monitoring/email subscription confirmed
+PASS Cost/credit-usage budget
+full report: docs/evidence/live-validation.md
+```

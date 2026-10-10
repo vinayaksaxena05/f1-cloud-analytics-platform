@@ -1,8 +1,8 @@
 # Live Validation Report
 
-_Generated 2026-10-10 20:24 UTC by `scripts/validate_live.py` against region `us-east-1`. Account ID masked. Re-run the script to refresh._
+_Generated 2026-10-10 20:49 UTC by `scripts/validate_live.py` against region `us-east-1`. Account ID masked. Re-run the script to refresh._
 
-**Result: 42 passed, 1 failed.**
+**Result: 43 passed, 0 failed.**
 
 | Area | Check | Result | Detail |
 |---|---|---|---|
@@ -14,7 +14,7 @@ _Generated 2026-10-10 20:24 UTC by `scripts/validate_live.py` against region `us
 | S3 | TLS-only bucket policy | PASS | denies non-TLS and TLS < 1.2 |
 | S3 | event notification | PASS | raw/ + _manifest.json -> ETL Lambda only |
 | S3 | anonymous read denied | PASS | anonymous GET -> HTTP 403 |
-| S3 | current objects | INFO | 13 objects, 560 KiB |
+| S3 | current objects | INFO | 290 objects, 11824 KiB |
 | DynamoDB | billing mode | PASS | PROVISIONED |
 | DynamoDB | capacity within free tier | PASS | 2 RCU / 2 WCU (free tier 25/25) |
 | DynamoDB | encryption at rest (no KMS fees) | PASS | AWS_OWNED_KEY (default) |
@@ -47,8 +47,9 @@ _Generated 2026-10-10 20:24 UTC by `scripts/validate_live.py` against region `us
 | Network | no Elastic IPs (public IPv4 is billed) | PASS | 0 in region |
 | Monitoring | alarms wired to SNS | PASS | f1cap-race-etl-datasets-rejected=OK; f1cap-race-etl-dlq-not-empty=OK; f1cap-race-etl-errors=OK |
 | Monitoring | alarm count within free tier | PASS | 3 alarms in region |
+| Monitoring | f1cap-race-etl-datasets-rejected history | INFO | entered ALARM at 2026-10-10 20:23 UTC |
 | Monitoring | custom metrics within free tier | PASS | 6 custom metrics: ['DatasetsRejected', 'DatasetsSkipped', 'DatasetsSucceeded', 'DurationMs', 'RowsIn', 'RowsRejected'] |
-| Monitoring | email subscription confirmed | FAIL | PendingConfirmation - click the link in the AWS email |
+| Monitoring | email subscription confirmed | PASS | confirmed |
 | Cost | credit-usage budget | PASS | exists, excludes credits so credit-funded usage is visible |
 | Cost | budget 'No-spend Budget' | INFO | actual 0.0 USD this month (IncludeCredit=True) |
 | Cost | budget 'f1cap-credit-usage' | INFO | actual 0.0 USD this month (IncludeCredit=False) |

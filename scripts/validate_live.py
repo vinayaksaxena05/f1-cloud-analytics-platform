@@ -184,7 +184,7 @@ def validate_monitoring(names: Names, c: Checks, topic_arn: str) -> None:
         to_alarm = [h for h in history if "to ALARM" in h["HistorySummary"]]
         if to_alarm:
             c.info("Monitoring", f"{alarm['AlarmName']} history",
-                   f"entered ALARM at {to_alarm[0]['Timestamp']:%Y-%m-%d %H:%M UTC}")
+                   f"entered ALARM at {to_alarm[0]['Timestamp'].astimezone(timezone.utc):%Y-%m-%d %H:%M UTC}")
     metrics = cw.list_metrics(Namespace="F1CloudAnalytics")["Metrics"]
     c.check("Monitoring", "custom metrics within free tier", len(metrics) <= 10,
             f"{len(metrics)} custom metrics: {sorted({m['MetricName'] for m in metrics})}")
