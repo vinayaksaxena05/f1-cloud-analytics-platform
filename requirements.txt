@@ -1,0 +1,5 @@
+# Runtime for local tools, scripts and the dashboard.
+# The Lambda package itself needs none of these (boto3 is provided by the runtime).
+boto3>=1.35
+duckdb>=1.1
+plotly>=5.24

@@ -1,0 +1,51 @@
+# Single source of truth for resource names and deployment settings.
+# Scripts read this file; nothing else should hardcode resource names.
+# No secrets belong here.
+
+[project]
+name = "f1cap"
+full_name = "f1-cloud-analytics-platform"
+season = 2025
+
+[aws]
+# Chosen in docs/region-comparison.md.
+region = "us-east-1"
+
+[stacks]
+storage = "f1cap-storage"
+network = "f1cap-network"
+app = "f1cap-app"
+
+[resources]
+# {account_id} and {region} are substituted at runtime so the bucket name is
+# globally unique and deterministic.
+bucket = "f1cap-datalake-{account_id}-{region}"
+status_table = "f1cap-pipeline-runs"
+etl_function = "f1cap-race-etl"
+dlq = "f1cap-race-etl-dlq"
+alerts_topic = "f1cap-alerts"
+credit_budget = "f1cap-credit-usage"
+
+[lake]
+raw_prefix = "raw"
+processed_prefix = "processed"
+curated_prefix = "curated"
+artifacts_prefix = "artifacts"
+manifest_name = "_manifest.json"
+
+[limits]
+lambda_memory_mb = 256
+lambda_timeout_s = 60
+log_retention_days = 14
+noncurrent_version_days = 30
+# DynamoDB free tier is provisioned capacity only; keep well under 25/25.
+status_table_rcu = 2
+status_table_wcu = 2
+max_raw_file_mb = 20
+
+[tags]
+Project = "f1-cloud-analytics-platform"
+Environment = "dev"
+Owner = "vinayak"
+CostCenter = "college-project"
+ManagedBy = "cloudformation"

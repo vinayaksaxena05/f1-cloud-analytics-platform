@@ -1,0 +1,27 @@
+# Environments and secrets
+.venv/
+.env
+.env.*
+!.env.example
+*.pem
+credentials*
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Generated data and build artifacts (regenerable; see README)
+local_lake/
+data_cache/
+dist/
+build/
+*.zip
+*.tmp
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

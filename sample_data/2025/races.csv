@@ -1,0 +1,25 @@
+RoundNumber,Race,Country,Location,EventDate
+1,australian,Australia,Melbourne,2025-03-16 00:00:00
+2,chinese,China,Shanghai,2025-03-23 00:00:00
+3,japanese,Japan,Suzuka,2025-04-06 00:00:00
+4,bahrain,Bahrain,Sakhir,2025-04-13 00:00:00
+5,saudi_arabian,Saudi Arabia,Jeddah,2025-04-20 00:00:00
+6,miami,United States,Miami Gardens,2025-05-04 00:00:00
+7,emilia_romagna,Italy,Imola,2025-05-18 00:00:00
+8,monaco,Monaco,Monaco,2025-05-25 00:00:00
+9,spanish,Spain,Barcelona,2025-06-01 00:00:00
+10,canadian,Canada,Montréal,2025-06-15 00:00:00
+11,austrian,Austria,Spielberg,2025-06-29 00:00:00
+12,british,United Kingdom,Silverstone,2025-07-06 00:00:00
+13,belgian,Belgium,Spa-Francorchamps,2025-07-27 00:00:00
+14,hungarian,Hungary,Budapest,2025-08-03 00:00:00
+15,dutch,Netherlands,Zandvoort,2025-08-31 00:00:00
+16,italian,Italy,Monza,2025-09-07 00:00:00
+17,azerbaijan,Azerbaijan,Baku,2025-09-21 00:00:00
+18,singapore,Singapore,Marina Bay,2025-10-05 00:00:00
+19,united_states,United States,Austin,2025-10-19 00:00:00
+20,mexico_city,Mexico,Mexico City,2025-10-26 00:00:00
+21,são_paulo,Brazil,São Paulo,2025-11-09 00:00:00
+22,las_vegas,United States,Las Vegas,2025-11-22 00:00:00
+23,qatar,Qatar,Lusail,2025-11-30 00:00:00
+24,abu_dhabi,United Arab Emirates,Yas Island,2025-12-07 00:00:00

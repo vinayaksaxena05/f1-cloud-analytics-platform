@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+moto[s3,dynamodb]>=5
+pyyaml>=6
