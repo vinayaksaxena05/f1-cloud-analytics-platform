@@ -1,0 +1,275 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  F1 Cloud Analytics Platform - application layer: race ETL Lambda (arm64, in
+  private subnets), least-privilege role, bounded async retries with an SQS
+  dead-letter destination, log retention, CloudWatch alarms and SNS alerts.
+  All resources fit the always-free allowances verified in docs/cost-report.md.
+
+Parameters:
+  BucketName:
+    Type: String
+  StatusTableName:
+    Type: String
+  FunctionName:
+    Type: String
+  CodeS3Key:
+    Type: String
+    Description: Key of the Lambda zip under artifacts/ in the data-lake bucket
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+  SecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  DlqName:
+    Type: String
+  AlertsTopicName:
+    Type: String
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email for alarm notifications (requires confirmation click)
+  MemorySize:
+    Type: Number
+    Default: 256
+    AllowedValues: [128, 256, 512]
+  TimeoutSeconds:
+    Type: Number
+    Default: 60
+    MaxValue: 120
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30]
+  LeaseSeconds:
+    Type: Number
+    Default: 120
+  MaxRawFileMb:
+    Type: Number
+    Default: 20
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Resources:
+  EtlLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${FunctionName}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  EtlDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Ref DlqName
+      MessageRetentionPeriod: 1209600  # 14 days to investigate and replay
+      SqsManagedSseEnabled: true       # free SQS-managed encryption
+
+  EtlRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: f1cap race ETL Lambda - least privilege
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: data-lake-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadRawZoneOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${BucketName}/raw/*"
+              - Sid: ReadWriteOutputZones
+                # No write access to raw/: the function cannot modify inputs or
+                # create objects that would re-trigger itself.
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${BucketName}/processed/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${BucketName}/curated/*"
+              - Sid: ListBucketForNotFoundSemantics
+                # Needed so HeadObject on a missing key returns 404 rather than 403.
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${BucketName}"
+        - PolicyName: status-table-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StatusTableName}"
+        - PolicyName: logging-and-dlq
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${EtlLogGroup.Arn}"
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt EtlDeadLetterQueue.Arn
+        - PolicyName: vpc-network-interfaces
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Required for a Lambda in a VPC. EC2 does not support resource-level
+              # permissions for these actions, hence "*" (same as the AWS managed
+              # AWSLambdaVPCAccessExecutionRole, minus its broad logs:* grants).
+              - Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DeleteNetworkInterface
+                  - ec2:AssignPrivateIpAddresses
+                  - ec2:UnassignPrivateIpAddresses
+                Resource: "*"
+
+  EtlFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref FunctionName
+      Description: Validates and transforms one F1 race per raw manifest
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: app.lambda_handler.handler
+      Role: !GetAtt EtlRole.Arn
+      MemorySize: !Ref MemorySize
+      Timeout: !Ref TimeoutSeconds
+      Code:
+        S3Bucket: !Ref BucketName
+        S3Key: !Ref CodeS3Key
+      VpcConfig:
+        SubnetIds: !Ref SubnetIds
+        SecurityGroupIds:
+          - !Ref SecurityGroupId
+      LoggingConfig:
+        LogGroup: !Ref EtlLogGroup
+      Environment:
+        Variables:
+          DATA_BUCKET: !Ref BucketName
+          STATUS_TABLE: !Ref StatusTableName
+          LEASE_S: !Ref LeaseSeconds
+          MAX_RAW_MB: !Ref MaxRawFileMb
+          LOG_LEVEL: INFO
+
+  EtlAsyncInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref EtlFunction
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      MaximumEventAgeInSeconds: 3600
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt EtlDeadLetterQueue.Arn
+
+  S3InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref EtlFunction
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:s3:::${BucketName}"
+      SourceAccount: !Ref AWS::AccountId
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    # Not KMS-encrypted: CloudWatch alarms cannot publish to a topic encrypted with
+    # the AWS managed key, and a customer managed key costs USD 1/month. Messages
+    # contain alarm metadata only (no data).
+    Properties:
+      TopicName: !Ref AlertsTopicName
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  EtlErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${FunctionName}-errors"
+      AlarmDescription: The race ETL Lambda raised an error (transient/unexpected failure).
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref EtlFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  DeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${DlqName}-not-empty"
+      AlarmDescription: An ETL event exhausted its retries; replay with scripts/replay_dlq.py.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt EtlDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+  RejectedDatasetsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${FunctionName}-datasets-rejected"
+      AlarmDescription: An input dataset failed validation; see processed/<season>/_rejections/.
+      Namespace: F1CloudAnalytics
+      MetricName: DatasetsRejected
+      Dimensions:
+        - Name: Pipeline
+          Value: race-etl
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+Outputs:
+  FunctionName:
+    Value: !Ref EtlFunction
+  FunctionArn:
+    Value: !GetAtt EtlFunction.Arn
+  RoleArn:
+    Value: !GetAtt EtlRole.Arn
+  DeadLetterQueueUrl:
+    Value: !Ref EtlDeadLetterQueue
+  DeadLetterQueueArn:
+    Value: !GetAtt EtlDeadLetterQueue.Arn
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic
+  LogGroupName:
+    Value: !Ref EtlLogGroup

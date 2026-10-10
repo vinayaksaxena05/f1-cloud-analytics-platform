@@ -1,0 +1,122 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  F1 Cloud Analytics Platform - storage layer: private, encrypted, versioned S3
+  data lake and the DynamoDB pipeline-run status table. Every resource here is
+  either always-free (DynamoDB provisioned <= 25 RCU/WCU) or tiny credit-funded
+  S3 usage approved in docs/cost-report.md.
+
+Parameters:
+  BucketName:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+  StatusTableName:
+    Type: String
+  NoncurrentVersionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+  StatusTableRcu:
+    Type: Number
+    Default: 2
+    MaxValue: 10  # guard: free tier is 25 per account; never approach it
+  StatusTableWcu:
+    Type: Number
+    Default: 2
+    MaxValue: 10
+
+Resources:
+  DataLakeBucket:
+    Type: AWS::S3::Bucket
+    # Data outlives the stack: deleting the stack never deletes the data lake.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref BucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256  # SSE-S3: no KMS request charges
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced  # ACLs disabled
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-noncurrent-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !Ref NoncurrentVersionDays
+          - Id: remove-expired-delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+          - Id: abort-incomplete-multipart-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  DataLakeBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataLakeBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt DataLakeBucket.Arn
+              - !Sub "${DataLakeBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+          - Sid: DenyOutdatedTls
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt DataLakeBucket.Arn
+              - !Sub "${DataLakeBucket.Arn}/*"
+            Condition:
+              NumericLessThan:
+                s3:TlsVersion: "1.2"
+
+  StatusTable:
+    Type: AWS::DynamoDB::Table
+    # Status is regenerable from processed/*/_SUCCESS.json (scripts/rebuild_status.py).
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Ref StatusTableName
+      BillingMode: PROVISIONED  # on-demand has no free tier
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref StatusTableRcu
+        WriteCapacityUnits: !Ref StatusTableWcu
+      AttributeDefinitions:
+        - AttributeName: dataset_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: dataset_id
+          KeyType: HASH
+      # SSESpecification omitted on purpose: default encryption uses an AWS owned
+      # key at no charge. SSEEnabled=true would switch to a KMS key (KMS request fees).
+      # Point-in-time recovery is not enabled: it is billed per GB-month and the
+      # table is regenerable from S3.
+      DeletionProtectionEnabled: true
+
+Outputs:
+  BucketName:
+    Value: !Ref DataLakeBucket
+  BucketArn:
+    Value: !GetAtt DataLakeBucket.Arn
+  StatusTableName:
+    Value: !Ref StatusTable
+  StatusTableArn:
+    Value: !GetAtt StatusTable.Arn

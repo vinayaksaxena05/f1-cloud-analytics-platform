@@ -15,6 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from etl.aws import enable_sdk_retries  # noqa: E402  (needs ROOT on sys.path)
+
+# Scripts make many unwrapped API calls; let botocore retry transient failures.
+enable_sdk_retries()
+
 CONFIG_PATH = ROOT / "config" / "project.toml"
 EVIDENCE_LOG = ROOT / "docs" / "evidence" / "deployment-log.md"
 # Override with F1CAP_LOCAL_LAKE to run against a scratch directory.
