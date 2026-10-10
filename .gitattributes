@@ -1,0 +1,5 @@
+# Source files: LF everywhere so the Lambda package and checksums are stable.
+* text=auto eol=lf
+# Data files: byte-exact (their SHA-256 is recorded in manifests).
+*.csv -text
+*.json -text
