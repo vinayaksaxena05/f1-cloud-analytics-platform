@@ -1,0 +1,97 @@
+/* APEX design tokens.
+   Brand: graphite #111318, card #1C1F26, racing red #E10600, text #F4F4F5 / #A1A1AA.
+   Data series use the CVD-validated categorical palette (dataviz validator, both
+   modes); the racing red is reserved for UI accent and single-entity emphasis. */
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111318;
+  --bg-raised: #15181e;
+  --card: #1c1f26;
+  --card-hover: #22262e;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text: #f4f4f5;
+  --text-2: #a1a1aa;
+  --text-3: #71717a;
+  --accent: #e10600;
+  --accent-soft: rgba(225, 6, 0, 0.14);
+  --accent-text: #ff4d47;
+  --grid: #2a2e37;
+  --axis: #3a3f4a;
+
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --muted-series: #4b5160;
+
+  --ok: #0ca30c;
+  --ok-text: #4ade80;
+  --warn: #fab219;
+  --bad: #d03b3b;
+  --bad-text: #f87171;
+  --info: #3987e5;
+
+  --tyre-soft: #e10600;
+  --tyre-medium: #f5c400;
+  --tyre-hard: #d4d4d8;
+  --tyre-inter: #22a447;
+  --tyre-wet: #2d6cdf;
+  --tyre-unknown: #52525b;
+
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f5;
+  --bg-raised: #ececee;
+  --card: #ffffff;
+  --card-hover: #fafafa;
+  --border: rgba(17, 19, 24, 0.08);
+  --border-strong: rgba(17, 19, 24, 0.16);
+  --text: #111318;
+  --text-2: #52525b;
+  --text-3: #71717a;
+  --accent: #e10600;
+  --accent-soft: rgba(225, 6, 0, 0.08);
+  --accent-text: #c20500;
+  --grid: #e4e4e7;
+  --axis: #c4c4c8;
+
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --muted-series: #c4c7cf;
+
+  --ok: #0ca30c;
+  --ok-text: #0a7d0a;
+  --warn: #c98a00;
+  --bad: #d03b3b;
+  --bad-text: #b42323;
+  --info: #2a78d6;
+
+  --tyre-hard: #71717a;
+  --tyre-unknown: #a1a1aa;
+
+  --shadow: 0 1px 2px rgba(17, 19, 24, 0.06), 0 4px 16px rgba(17, 19, 24, 0.05);
+}
+
+:root {
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --sidebar: 232px;
+}
