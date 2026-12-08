@@ -18,7 +18,7 @@ An index of the evidence behind every claim in the reports. The primary record i
 
 | Item | Observed |
 |---|---|
-| Identity / region | IAM user `<iam-user>`, account `1234****9012`, `us-east-1` |
+| Identity / region | IAM user `<iam-user>`, account `<account-id>`, `us-east-1` |
 | Account plan | FREE / ACTIVE, USD 179.74 credits, ends 2027-02-27 |
 | Stacks | `f1cap-storage`, `f1cap-network`, `f1cap-app`: all `CREATE_COMPLETE` (2026-10-10) |
 | Data lake | `raw/` 96 objects (9.2 MB) · `processed/` 48 (2.6 MB) · `curated/` 144 (0.24 MB, 6 datasets × 24 races) · `artifacts/` 2. Block Public Access on all four settings. |

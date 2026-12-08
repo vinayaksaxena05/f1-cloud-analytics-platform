@@ -5,7 +5,7 @@ Appended automatically by the scripts in `scripts/`. Account IDs are masked. Ent
 ## 2026-10-10 20:05:25 UTC - preflight (PASS)
 
 ```text
-[PASS] identity: account 1234****9012, principal user/<iam-user>
+[PASS] identity: account <account-id>, principal user/<iam-user>
 [PASS] region: us-east-1
 [PASS] account plan: FREE / ACTIVE, credits 179.74 USD, plan ends in 139 days (Free plan accounts close at expiry unless upgraded)
 [PASS] lambda limits: concurrency 10 (reserved concurrency not possible below 100; bounded by account limit), max zipped code 50 MB
@@ -159,7 +159,7 @@ full report: docs/evidence/live-validation.md
 
 ```text
 command: python scripts/ingest.py --target s3 --all --source D:/Projects/formula1-data-analysis/data/raw
-target: s3://f1cap-datalake-1234****9012-us-east-1
+target: s3://f1cap-datalake-<account-id>-us-east-1
 summary: {'uploaded': 23, 'unchanged': 1, 'rejected': 0, 'missing': 0}
 australian: uploaded (4 object(s) written)
 chinese: uploaded (4 object(s) written)
@@ -217,25 +217,25 @@ stack f1cap-app: CREATE_COMPLETE
   AWS::CloudWatch::Alarm                 RejectedDatasetsAlarm            CREATE_COMPLETE
   AWS::Lambda::Permission                S3InvokePermission               CREATE_COMPLETE
 tagged resources (Project=f1-cloud-analytics-platform): 19
-  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-app/411e1a10-c4e6-11f1-873b-1225c12ab7e7
-  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-network/147db1a0-c4e6-11f1-b2e3-12fffe53b205
-  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-storage/01e4a580-c4e6-11f1-aeb3-0afff6af3b59
-  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-datasets-rejected
-  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-dlq-not-empty
-  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-errors
-  arn:aws:dynamodb:us-east-1:1234****9012:table/f1cap-pipeline-runs
-  arn:aws:ec2:us-east-1:1234****9012:route-table/rtb-075201aa2314bcc83
-  arn:aws:ec2:us-east-1:1234****9012:security-group/sg-00844054bb7980bdb
-  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-00110e9abe6e5b42d
-  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-0db21e240e38ad84d
-  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0904e8577bb898ffb
-  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0e9a5b7937f70893a
-  arn:aws:ec2:us-east-1:1234****9012:vpc/vpc-0d0febe052bc78615
-  arn:aws:lambda:us-east-1:1234****9012:function:f1cap-race-etl
-  arn:aws:logs:us-east-1:1234****9012:log-group:/aws/lambda/f1cap-race-etl
-  arn:aws:s3:::f1cap-datalake-1234****9012-us-east-1
-  arn:aws:sns:us-east-1:1234****9012:f1cap-alerts
-  arn:aws:sqs:us-east-1:1234****9012:f1cap-race-etl-dlq
+  arn:aws:cloudformation:us-east-1:<account-id>:stack/f1cap-app/411e1a10-c4e6-11f1-873b-1225c12ab7e7
+  arn:aws:cloudformation:us-east-1:<account-id>:stack/f1cap-network/147db1a0-c4e6-11f1-b2e3-12fffe53b205
+  arn:aws:cloudformation:us-east-1:<account-id>:stack/f1cap-storage/01e4a580-c4e6-11f1-aeb3-0afff6af3b59
+  arn:aws:cloudwatch:us-east-1:<account-id>:alarm:f1cap-race-etl-datasets-rejected
+  arn:aws:cloudwatch:us-east-1:<account-id>:alarm:f1cap-race-etl-dlq-not-empty
+  arn:aws:cloudwatch:us-east-1:<account-id>:alarm:f1cap-race-etl-errors
+  arn:aws:dynamodb:us-east-1:<account-id>:table/f1cap-pipeline-runs
+  arn:aws:ec2:us-east-1:<account-id>:route-table/rtb-075201aa2314bcc83
+  arn:aws:ec2:us-east-1:<account-id>:security-group/sg-00844054bb7980bdb
+  arn:aws:ec2:us-east-1:<account-id>:subnet/subnet-00110e9abe6e5b42d
+  arn:aws:ec2:us-east-1:<account-id>:subnet/subnet-0db21e240e38ad84d
+  arn:aws:ec2:us-east-1:<account-id>:vpc-endpoint/vpce-0904e8577bb898ffb
+  arn:aws:ec2:us-east-1:<account-id>:vpc-endpoint/vpce-0e9a5b7937f70893a
+  arn:aws:ec2:us-east-1:<account-id>:vpc/vpc-0d0febe052bc78615
+  arn:aws:lambda:us-east-1:<account-id>:function:f1cap-race-etl
+  arn:aws:logs:us-east-1:<account-id>:log-group:/aws/lambda/f1cap-race-etl
+  arn:aws:s3:::f1cap-datalake-<account-id>-us-east-1
+  arn:aws:sns:us-east-1:<account-id>:f1cap-alerts
+  arn:aws:sqs:us-east-1:<account-id>:f1cap-race-etl-dlq
 created outside CloudFormation: S3 bucket notification (deploy.py), budget 'f1cap-credit-usage' (deploy.py)
 s3 artifacts: 2 object versions, 54 KiB
 s3 curated: 120 object versions, 196 KiB
@@ -284,7 +284,7 @@ abu_dhabi: 20 drivers from 164 MiB telemetry in 1.4s; curated output written
 
 ```text
 f1cap-race-etl-datasets-rejected: INSUFFICIENT_DATA->OK 20:08:52 UTC; OK->ALARM 20:23:52 UTC; ALARM->OK 20:38:52 UTC
-action: "Successfully executed action arn:aws:sns:us-east-1:1234****9012:f1cap-alerts" at 20:23:52 UTC
+action: "Successfully executed action arn:aws:sns:us-east-1:<account-id>:f1cap-alerts" at 20:23:52 UTC
 trigger: smoke_test.py --malformed (zz_smoke_malformed REJECTED) -> EMF DatasetsRejected=1
 SNS email subscription: confirmed by the user (exact confirmation time unknown);
   delivery of this particular alarm email to the inbox was NOT verified by tooling.
@@ -463,25 +463,25 @@ stack f1cap-app: CREATE_COMPLETE
   AWS::CloudWatch::Alarm                 RejectedDatasetsAlarm            CREATE_COMPLETE
   AWS::Lambda::Permission                S3InvokePermission               CREATE_COMPLETE
 tagged resources (Project=f1-cloud-analytics-platform): 19
-  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-app/411e1a10-c4e6-11f1-873b-1225c12ab7e7
-  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-network/147db1a0-c4e6-11f1-b2e3-12fffe53b205
-  arn:aws:cloudformation:us-east-1:1234****9012:stack/f1cap-storage/01e4a580-c4e6-11f1-aeb3-0afff6af3b59
-  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-datasets-rejected
-  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-dlq-not-empty
-  arn:aws:cloudwatch:us-east-1:1234****9012:alarm:f1cap-race-etl-errors
-  arn:aws:dynamodb:us-east-1:1234****9012:table/f1cap-pipeline-runs
-  arn:aws:ec2:us-east-1:1234****9012:route-table/rtb-075201aa2314bcc83
-  arn:aws:ec2:us-east-1:1234****9012:security-group/sg-00844054bb7980bdb
-  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-00110e9abe6e5b42d
-  arn:aws:ec2:us-east-1:1234****9012:subnet/subnet-0db21e240e38ad84d
-  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0904e8577bb898ffb
-  arn:aws:ec2:us-east-1:1234****9012:vpc-endpoint/vpce-0e9a5b7937f70893a
-  arn:aws:ec2:us-east-1:1234****9012:vpc/vpc-0d0febe052bc78615
-  arn:aws:lambda:us-east-1:1234****9012:function:f1cap-race-etl
-  arn:aws:logs:us-east-1:1234****9012:log-group:/aws/lambda/f1cap-race-etl
-  arn:aws:s3:::f1cap-datalake-1234****9012-us-east-1
-  arn:aws:sns:us-east-1:1234****9012:f1cap-alerts
-  arn:aws:sqs:us-east-1:1234****9012:f1cap-race-etl-dlq
+  arn:aws:cloudformation:us-east-1:<account-id>:stack/f1cap-app/411e1a10-c4e6-11f1-873b-1225c12ab7e7
+  arn:aws:cloudformation:us-east-1:<account-id>:stack/f1cap-network/147db1a0-c4e6-11f1-b2e3-12fffe53b205
+  arn:aws:cloudformation:us-east-1:<account-id>:stack/f1cap-storage/01e4a580-c4e6-11f1-aeb3-0afff6af3b59
+  arn:aws:cloudwatch:us-east-1:<account-id>:alarm:f1cap-race-etl-datasets-rejected
+  arn:aws:cloudwatch:us-east-1:<account-id>:alarm:f1cap-race-etl-dlq-not-empty
+  arn:aws:cloudwatch:us-east-1:<account-id>:alarm:f1cap-race-etl-errors
+  arn:aws:dynamodb:us-east-1:<account-id>:table/f1cap-pipeline-runs
+  arn:aws:ec2:us-east-1:<account-id>:route-table/rtb-075201aa2314bcc83
+  arn:aws:ec2:us-east-1:<account-id>:security-group/sg-00844054bb7980bdb
+  arn:aws:ec2:us-east-1:<account-id>:subnet/subnet-00110e9abe6e5b42d
+  arn:aws:ec2:us-east-1:<account-id>:subnet/subnet-0db21e240e38ad84d
+  arn:aws:ec2:us-east-1:<account-id>:vpc-endpoint/vpce-0904e8577bb898ffb
+  arn:aws:ec2:us-east-1:<account-id>:vpc-endpoint/vpce-0e9a5b7937f70893a
+  arn:aws:ec2:us-east-1:<account-id>:vpc/vpc-0d0febe052bc78615
+  arn:aws:lambda:us-east-1:<account-id>:function:f1cap-race-etl
+  arn:aws:logs:us-east-1:<account-id>:log-group:/aws/lambda/f1cap-race-etl
+  arn:aws:s3:::f1cap-datalake-<account-id>-us-east-1
+  arn:aws:sns:us-east-1:<account-id>:f1cap-alerts
+  arn:aws:sqs:us-east-1:<account-id>:f1cap-race-etl-dlq
 created outside CloudFormation: S3 bucket notification (deploy.py), budget 'f1cap-credit-usage' (deploy.py)
 s3 artifacts: 2 object versions, 54 KiB
 s3 curated: 144 object versions, 237 KiB
@@ -508,7 +508,7 @@ risky=0
 ## 2026-10-10 21:43:40 UTC - preflight (PASS)
 
 ```text
-[PASS] identity: account 1234****9012, principal user/<iam-user>
+[PASS] identity: account <account-id>, principal user/<iam-user>
 [PASS] region: us-east-1
 [PASS] account plan: FREE / ACTIVE, credits 179.74 USD, plan ends in 139 days (Free plan accounts close at expiry unless upgraded)
 [PASS] lambda limits: concurrency 10 (reserved concurrency not possible below 100; bounded by account limit), max zipped code 50 MB
@@ -543,7 +543,7 @@ risky=0
 
 ```text
 No AWS resources created for APEX. deploy-apex.ps1 plan: no stack changes, Lambda package matches repo, notification + budget present -> nothing deployed.
-run-apex.ps1 (cloud): tooling OK; identity 1234****9012 user/<iam-user>; region us-east-1; 3 stacks CREATE_COMPLETE;
+run-apex.ps1 (cloud): tooling OK; identity <account-id> user/<iam-user>; region us-east-1; 3 stacks CREATE_COMPLETE;
   bucket 24 race_results partitions; Lambda Active/Successful; table ACTIVE 2/2; DLQ 0; 3 alarms OK; S3 mirror 24/24 races verified.
 run-apex.ps1 second invocation: detected live tracked processes, started no duplicates.
 check-apex.ps1: PASSED (read-only). 6 curated datasets x 24 partitions; 24 run markers; Lambda 24h: 34 invocations, 0 errors, 0 throttles; 24/24 SUCCEEDED.
@@ -562,7 +562,7 @@ CreateStack (entire stack)
 ## 2026-10-12 07:12:33 UTC - preflight (PASS)
 
 ```text
-[PASS] identity: account 1234****9012, principal user/<iam-user>
+[PASS] identity: account <account-id>, principal user/<iam-user>
 [PASS] region: us-east-1
 [PASS] account plan: FREE / ACTIVE, credits 179.74 USD, plan ends in 138 days (Free plan accounts close at expiry unless upgraded)
 [PASS] lambda limits: concurrency 10 (reserved concurrency not possible below 100; bounded by account limit), max zipped code 50 MB

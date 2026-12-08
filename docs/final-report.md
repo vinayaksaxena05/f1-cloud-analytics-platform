@@ -61,7 +61,7 @@ Full diagrams (Mermaid and ASCII) are in [architecture.md](architecture.md). The
 
 | Stack | Resources |
 |---|---|
-| `f1cap-storage` | S3 bucket `f1cap-datalake-1234****9012-us-east-1`, bucket policy, DynamoDB `f1cap-pipeline-runs` |
+| `f1cap-storage` | S3 bucket `f1cap-datalake-<account-id>-us-east-1`, bucket policy, DynamoDB `f1cap-pipeline-runs` |
 | `f1cap-network` | VPC, 2 private subnets, route table + 2 associations, S3 and DynamoDB gateway endpoints, security group |
 | `f1cap-app` | IAM role, Lambda `f1cap-race-etl`, event-invoke config, S3 invoke permission, log group, SQS `f1cap-race-etl-dlq`, SNS `f1cap-alerts` + email subscription, 3 CloudWatch alarms |
 | Outside CloudFormation | S3 → Lambda notification; budget `f1cap-credit-usage` |
