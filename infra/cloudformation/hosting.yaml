@@ -1,0 +1,805 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  F1 Cloud Analytics Platform - hosted APEX and on-demand season processing.
+  A private S3 site bucket and a Lambda function URL behind one CloudFront
+  distribution (origin access control on both, HTTPS only), a season-worker
+  Lambda fed by a bounded SQS queue, and alarms. Uses the existing data lake,
+  status table, ETL function and alert topic; replaces none of them. Every
+  resource is always-free (CloudFront 1 TB / 10M requests, Lambda, SQS,
+  CloudWatch within 10 alarms) except tiny credit-funded S3 usage
+  (docs/cost-report.md).
+
+Parameters:
+  EdgeMode:
+    Type: String
+    AllowedValues: [cloudfront, lambda-url]
+    Default: cloudfront
+    Description: >-
+      cloudfront = the target design (CloudFront + OAC on both origins).
+      lambda-url = interim while the account awaits AWS Support verification for
+      CloudFront: the API function also serves the site from the private bucket
+      through a public HTTPS function URL. Switching back is a parameter change.
+  DataBucketName:
+    Type: String
+  SiteBucketName:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+  StatusTableName:
+    Type: String
+  EtlFunctionName:
+    Type: String
+  EtlDlqName:
+    Type: String
+  AlertsTopicName:
+    Type: String
+  ApiFunctionName:
+    Type: String
+  WorkerFunctionName:
+    Type: String
+  JobQueueName:
+    Type: String
+  JobDlqName:
+    Type: String
+  ApiCodeS3Key:
+    Type: String
+  WorkerCodeS3Key:
+    Type: String
+  OperatorTokenSha256:
+    Type: String
+    NoEcho: true
+    AllowedPattern: "^([0-9a-f]{64})?$"
+    Description: SHA-256 of the operator token (empty disables job submission). Never the token itself.
+  MinSeason:
+    Type: Number
+  MaxSeason:
+    Type: Number
+  ProtectedSeasons:
+    Type: String
+  PipelineVersion:
+    Type: String
+  MaxJobsPerDay:
+    Type: Number
+    MaxValue: 10
+  MaxJobRuntimeSeconds:
+    Type: Number
+    MaxValue: 10800
+  HeartbeatStaleSeconds:
+    Type: Number
+  WorkerConcurrency:
+    Type: Number
+    MinValue: 2   # SQS event-source minimum
+    MaxValue: 3   # account concurrency is 10; leave room for the ETL and the API
+  RaceAttempts:
+    Type: Number
+    MaxValue: 5
+  WorkerMemoryMb:
+    Type: Number
+    AllowedValues: [1024, 1536, 2048]
+  WorkerTimeoutSeconds:
+    Type: Number
+    MaxValue: 900
+  ApiMemoryMb:
+    Type: Number
+    AllowedValues: [128, 256]
+  ApiTimeoutSeconds:
+    Type: Number
+    MaxValue: 30
+  LogRetentionDays:
+    Type: Number
+    AllowedValues: [1, 3, 5, 7, 14, 30]
+  NoncurrentVersionDays:
+    Type: Number
+  CloudFrontDailyRequestAlarm:
+    Type: Number
+
+Conditions:
+  UseCloudFront: !Equals [!Ref EdgeMode, cloudfront]
+  UseLambdaUrl: !Equals [!Ref EdgeMode, lambda-url]
+
+Resources:
+  # ------------------------------------------------------------------ site storage
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref SiteBucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:   # private: only CloudFront (OAC) can read
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled               # index.html history = rollback safety net
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-noncurrent-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !Ref NoncurrentVersionDays
+          - Id: abort-incomplete-multipart-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - !If
+            - UseCloudFront
+            - Sid: CloudFrontOriginAccessControlRead
+              Effect: Allow
+              Principal:
+                Service: cloudfront.amazonaws.com
+              Action: s3:GetObject
+              Resource: !Sub "${SiteBucket.Arn}/*"
+              Condition:
+                StringEquals:
+                  AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+            - !Ref AWS::NoValue
+          - !If
+            - UseCloudFront
+            # Lets a missing object return 404 instead of 403. CloudFront never
+            # forwards query strings to this origin, so it cannot list anything.
+            - Sid: CloudFrontListForHonest404
+              Effect: Allow
+              Principal:
+                Service: cloudfront.amazonaws.com
+              Action: s3:ListBucket
+              Resource: !GetAtt SiteBucket.Arn
+              Condition:
+                StringEquals:
+                  AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+            - !Ref AWS::NoValue
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt SiteBucket.Arn
+              - !Sub "${SiteBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ------------------------------------------------------------------ CloudFront
+  SiteOriginAccessControl:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${SiteBucketName}-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ApiOriginAccessControl:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${ApiFunctionName}-oac"
+        OriginAccessControlOriginType: lambda
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  RouterFunction:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: f1cap-apex-router
+      AutoPublish: true
+      FunctionConfig:
+        Comment: SPA fallback, path allow-list and method checks before any origin is reached
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        var API = /^\/api\/(health|seasons|jobs(\/[0-9a-f-]{20,40}(\/retry)?)?|pipeline\/(status|operations))$/;
+        var DATA = /^\/data\/v1\/\d{4}\/[A-Za-z0-9_\-\/]{1,120}\.json$/;
+        var ASSET = /^\/(assets\/[A-Za-z0-9_.\-]{1,120}|favicon\.svg|index\.html|robots\.txt)$/;
+        function deny(code, text) {
+          return { statusCode: code, statusDescription: text,
+                   headers: { "content-type": { value: "application/json" }, "cache-control": { value: "no-store" } },
+                   body: { encoding: "text", data: JSON.stringify({ error: "request_failed", code: "edge_" + code, message: text }) } };
+        }
+        function handler(event) {
+          var r = event.request;
+          var uri = r.uri;
+          if (uri.length > 200) return deny(414, "URI too long");
+          if (uri.indexOf("/api/") === 0) {
+            if (!API.test(uri)) return deny(404, "Unknown API route");
+            if (r.method !== "GET" && r.method !== "HEAD" && r.method !== "POST" && r.method !== "OPTIONS") return deny(405, "Method not allowed");
+            return r;
+          }
+          if (r.method !== "GET" && r.method !== "HEAD") return deny(405, "Method not allowed");
+          if (uri.indexOf("/data/") === 0) return DATA.test(uri) ? r : deny(404, "Not published");
+          if (ASSET.test(uri)) return r;
+          if (uri.indexOf(".") === -1) { r.uri = "/index.html"; return r; }   // client-side routes
+          return deny(404, "Not found");
+        }
+
+  SecurityHeadersPolicy:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: f1cap-apex-security-headers
+        SecurityHeadersConfig:
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: true
+          ContentSecurityPolicy:
+            ContentSecurityPolicy: "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            Override: true
+
+  ApiCachePolicy:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: f1cap-apex-api
+        Comment: Honour the API's Cache-Control (short TTLs absorb read floods); never cache by viewer headers
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 60
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          QueryStringsConfig:
+            QueryStringBehavior: all
+          HeadersConfig:
+            HeaderBehavior: none
+          CookiesConfig:
+            CookieBehavior: none
+
+  Distribution:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: APEX - F1 Cloud Analytics (f1cap)
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_200   # includes India edge locations; same always-free allowance
+        DefaultRootObject: index.html
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+          - Id: api
+            DomainName: !Select [2, !Split ["/", !GetAtt ApiFunctionUrl.FunctionUrl]]
+            OriginAccessControlId: !GetAtt ApiOriginAccessControl.Id
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # managed CachingOptimized (honours Cache-Control)
+          ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt RouterFunction.FunctionMetadata.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref ApiCachePolicy
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac   # managed AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt RouterFunction.FunctionMetadata.FunctionARN
+          - PathPattern: /data/*
+            TargetOriginId: site
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: !GetAtt RouterFunction.FunctionMetadata.FunctionARN
+        CustomErrorResponses:
+          - ErrorCode: 404
+            ErrorCachingMinTTL: 30
+          - ErrorCode: 403
+            ErrorCachingMinTTL: 30
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true   # https://<id>.cloudfront.net (no custom domain, no ACM)
+
+  # ------------------------------------------------------------------ hosted API
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunctionName}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: f1cap hosted APEX API - jobs, season registry, read-only operations
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: job-registry
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: JobItemsOnly
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StatusTableName}"
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ["job#*", "season#*", "lock#*", "quota#*"]
+              - Sid: ScanForStatusAndJobLists
+                Effect: Allow
+                Action: dynamodb:Scan
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StatusTableName}"
+              - Sid: EnqueuePlanMessages
+                Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt JobQueue.Arn
+              - Sid: StartTheWorkerTriggerOnlyForAnAcceptedJob
+                Effect: Allow
+                Action: lambda:UpdateEventSourceMapping
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*"
+                Condition:
+                  StringEquals:
+                    lambda:FunctionArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WorkerFunctionName}"
+        - PolicyName: read-only-operations
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadSiteForInterimServing
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${SiteBucket.Arn}/*"
+              - Sid: ListSiteForHonest404
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt SiteBucket.Arn
+              - Effect: Allow
+                Action: [lambda:GetFunctionConfiguration, lambda:GetFunctionEventInvokeConfig]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${EtlFunctionName}"
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WorkerFunctionName}"
+              - Effect: Allow
+                Action: [sqs:GetQueueUrl, sqs:GetQueueAttributes]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${EtlDlqName}"
+                  - !GetAtt JobQueue.Arn
+                  - !GetAtt JobDeadLetterQueue.Arn
+              - Effect: Allow
+                Action: sns:ListSubscriptionsByTopic
+                Resource: !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertsTopicName}"
+              - Sid: CloudWatchReadsHaveNoResourceLevelPermissions
+                Effect: Allow
+                Action: [cloudwatch:GetMetricStatistics, cloudwatch:DescribeAlarms, cloudwatch:DescribeAlarmHistory]
+                Resource: "*"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ApiLogGroup.Arn
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref ApiFunctionName
+      Description: Hosted APEX API (seasons, jobs, pipeline status) behind CloudFront
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: app.hosted_api.handler
+      Role: !GetAtt ApiRole.Arn
+      MemorySize: !Ref ApiMemoryMb
+      Timeout: !Ref ApiTimeoutSeconds
+      Code:
+        S3Bucket: !Ref DataBucketName
+        S3Key: !Ref ApiCodeS3Key
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+      Environment:
+        Variables:
+          STATUS_TABLE: !Ref StatusTableName
+          EDGE_MODE: !Ref EdgeMode
+          SITE_BUCKET: !Ref SiteBucket
+          ETL_FUNCTION: !Ref EtlFunctionName
+          ETL_DLQ: !Ref EtlDlqName
+          ALERTS_TOPIC: !Ref AlertsTopicName
+          ALARM_PREFIX: f1cap
+          WORKER_FUNCTION: !Ref WorkerFunctionName
+          JOB_QUEUE: !Ref JobQueueName
+          JOB_DLQ: !Ref JobDlqName
+          JOB_QUEUE_URL: !Ref JobQueue
+          WORKER_EVENT_SOURCE_UUID: !Ref WorkerEventSource
+          OPERATOR_TOKEN_SHA256: !Ref OperatorTokenSha256
+          MIN_SEASON: !Ref MinSeason
+          MAX_SEASON: !Ref MaxSeason
+          PROTECTED_SEASONS: !Ref ProtectedSeasons
+          PIPELINE_VERSION: !Ref PipelineVersion
+          MAX_JOBS_PER_DAY: !Ref MaxJobsPerDay
+          MAX_JOB_RUNTIME_S: !Ref MaxJobRuntimeSeconds
+          HEARTBEAT_STALE_S: !Ref HeartbeatStaleSeconds
+          WORKER_CONCURRENCY: !Ref WorkerConcurrency
+          LOG_LEVEL: INFO
+
+  ApiFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt ApiFunction.Arn
+      # cloudfront: only SigV4-signed requests (CloudFront OAC) are accepted.
+      # lambda-url (interim): public; the function itself serves the site.
+      AuthType: !If [UseCloudFront, AWS_IAM, NONE]
+
+  ApiUrlPermissionForCloudFront:
+    Condition: UseCloudFront
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: cloudfront.amazonaws.com
+      FunctionUrlAuthType: AWS_IAM
+      SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  ApiInvokePermissionForCloudFront:
+    Condition: UseCloudFront
+    # Function URLs created since 2025 also require lambda:InvokeFunction for the caller.
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: cloudfront.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  PublicUrlPermission:
+    Condition: UseLambdaUrl
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: "*"
+      FunctionUrlAuthType: NONE
+
+  PublicInvokeViaUrlPermission:
+    # Required for NONE-auth URLs; restricted to invocations through the URL, so the
+    # Lambda Invoke API stays closed to everyone else.
+    Condition: UseLambdaUrl
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: "*"
+      InvokedViaFunctionUrl: true
+
+  ApiInvocationsAlarm:
+    # Interim-mode flood detection (the CloudFront request alarm replaces it later).
+    Condition: UseLambdaUrl
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ApiFunctionName}-invocations-daily"
+      AlarmDescription: >-
+        Public function URL traffic is far above normal use (always-free 1M requests/month).
+        Alarms notify; they do not stop traffic. Kill switch: scripts/site_kill_switch.py --disable.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: !Ref CloudFrontDailyRequestAlarm
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertsTopicName}"]
+
+  # ------------------------------------------------------------------ season worker
+  JobDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Ref JobDlqName
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  JobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Ref JobQueueName
+      VisibilityTimeout: 1200          # 2x the worker timeout: a crashed attempt is redelivered after 20 min
+      MessageRetentionPeriod: 86400     # a job never outlives its 90-minute lease anyway
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt JobDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${WorkerFunctionName}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: f1cap season worker - extract, publish raw inputs, publish site data
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: data-lake
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadLake
+                Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/raw/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/processed/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/curated/*"
+              - Sid: WriteRawInputsLikeTheIngestScript
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/raw/*"
+              - Sid: WriteOnlyWorkerOwnedOutputs
+                # The ETL-owned curated datasets (results, pace, stints, pit stops,
+                # conditions) are not writable by the worker.
+                Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/curated/*/driving_style/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/curated/*/session_results/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/curated/*/telemetry_laps/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/processed/*/_calendar.csv"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/processed/*/_calendar_provenance.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/processed/*/_season_validation.json"
+              - Sid: ProtectedSeasonsAreReadOnly
+                Effect: Deny
+                Action: s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/raw/2025/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/processed/2025/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}/curated/2025/*"
+              - Sid: ListForNotFoundSemantics
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${DataBucketName}"
+              - Sid: PublishSiteData
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub "${SiteBucket.Arn}/data/v1/*"
+              - Sid: ListSiteForNotFoundSemantics
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt SiteBucket.Arn
+        - PolicyName: jobs-and-etl
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: JobItems
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StatusTableName}"
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ["job#*", "season#*", "lock#*"]
+              - Sid: ReadRaceRunsAndScanForPublishing
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Scan]
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${StatusTableName}"
+              - Sid: RetriggerEtlForAnUnchangedManifest
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${EtlFunctionName}"
+              - Sid: ConsumeAndFanOut
+                Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes, sqs:ChangeMessageVisibility,
+                         sqs:SendMessage]
+                Resource: !GetAtt JobQueue.Arn
+              - Sid: StopOwnTriggerWhenIdle
+                Effect: Allow
+                Action: lambda:UpdateEventSourceMapping
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*"
+                Condition:
+                  StringEquals:
+                    lambda:FunctionArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WorkerFunctionName}"
+              - Sid: FindOwnTriggerListHasNoResourceLevelPermissions
+                Effect: Allow
+                Action: lambda:ListEventSourceMappings
+                Resource: "*"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt WorkerLogGroup.Arn
+
+  WorkerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref WorkerFunctionName
+      Description: Extracts one F1 race per message with FastF1 and feeds the existing race ETL
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: app.worker_handler.handler
+      Role: !GetAtt WorkerRole.Arn
+      MemorySize: !Ref WorkerMemoryMb
+      Timeout: !Ref WorkerTimeoutSeconds
+      Code:
+        S3Bucket: !Ref DataBucketName
+        S3Key: !Ref WorkerCodeS3Key
+      LoggingConfig:
+        LogGroup: !Ref WorkerLogGroup
+      Environment:
+        Variables:
+          DATA_BUCKET: !Ref DataBucketName
+          SITE_BUCKET: !Ref SiteBucket
+          STATUS_TABLE: !Ref StatusTableName
+          ETL_FUNCTION: !Ref EtlFunctionName
+          JOB_QUEUE_URL: !Ref JobQueue
+          MIN_SEASON: !Ref MinSeason
+          MAX_SEASON: !Ref MaxSeason
+          PROTECTED_SEASONS: !Ref ProtectedSeasons
+          PIPELINE_VERSION: !Ref PipelineVersion
+          MAX_JOB_RUNTIME_S: !Ref MaxJobRuntimeSeconds
+          HEARTBEAT_STALE_S: !Ref HeartbeatStaleSeconds
+          RACE_ATTEMPTS: !Ref RaceAttempts
+          MAX_RECEIVE_COUNT: "3"
+          LOG_LEVEL: INFO
+
+  WorkerEventSource:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt JobQueue.Arn
+      FunctionName: !Ref WorkerFunction
+      BatchSize: 1
+      # Disabled between jobs: an enabled SQS trigger long-polls the queue constantly
+      # (~650k requests/month idle). The API enables it when it accepts a job; the
+      # worker disables it again when no job is active (docs/ec2-worker.md).
+      Enabled: false
+      FunctionResponseTypes: [ReportBatchItemFailures]
+      ScalingConfig:
+        MaximumConcurrency: !Ref WorkerConcurrency
+
+  # ------------------------------------------------------------------ alarms (7 of 10 free)
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${WorkerFunctionName}-errors"
+      AlarmDescription: The season worker raised an error (message will be redelivered, then dead-lettered).
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref WorkerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertsTopicName}"]
+
+  JobDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${JobDlqName}-not-empty"
+      AlarmDescription: A season-job message exhausted its deliveries; see docs/ec2-worker.md recovery.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt JobDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertsTopicName}"]
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${ApiFunctionName}-errors"
+      AlarmDescription: The hosted API raised unhandled errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertsTopicName}"]
+
+  CloudFrontRequestsAlarm:
+    Condition: UseCloudFront
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: f1cap-cloudfront-requests-daily
+      AlarmDescription: >-
+        Request volume is far above normal use (always-free allowance is 10M/month).
+        Alarms notify; they do not stop traffic. Kill switch: scripts/site_kill_switch.py --disable.
+      Namespace: AWS/CloudFront
+      MetricName: Requests
+      Dimensions:
+        - Name: DistributionId
+          Value: !Ref Distribution
+        - Name: Region
+          Value: Global
+      Statistic: Sum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: !Ref CloudFrontDailyRequestAlarm
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertsTopicName}"]
+
+Outputs:
+  SiteUrl:
+    Value: !If
+      - UseCloudFront
+      - !Sub "https://${Distribution.DomainName}"
+      - !GetAtt ApiFunctionUrl.FunctionUrl   # https://<id>.lambda-url.<region>.on.aws/
+  EdgeMode:
+    Value: !Ref EdgeMode
+  DistributionId:
+    Condition: UseCloudFront
+    Value: !Ref Distribution
+  SiteBucketName:
+    Value: !Ref SiteBucket
+  ApiFunctionName:
+    Value: !Ref ApiFunction
+  WorkerFunctionName:
+    Value: !Ref WorkerFunction
+  JobQueueUrl:
+    Value: !Ref JobQueue
+  JobDlqUrl:
+    Value: !Ref JobDeadLetterQueue

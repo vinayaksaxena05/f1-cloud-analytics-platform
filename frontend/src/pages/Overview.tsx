@@ -4,15 +4,15 @@ import type { Envelope, Operations, PipelineStatus, ProgressionRow, Race, Season
 import { ChartTooltip, axisProps } from "../charts/ChartTooltip";
 import { Async, Card, ErrorState, Loading, Provenance, Stat, StatusBadge } from "../components/ui";
 import { num, relative, titleCase, utc } from "../lib/format";
+import { useSeason, withSeason } from "../lib/season";
 import { SERIES } from "../lib/theme";
 
-const SEASON = 2025;
-
 export function Overview() {
-  const summary = useApi<Envelope<SeasonSummary>>(`/season/${SEASON}/summary`);
-  const standings = useApi<Envelope<Standings>>(`/season/${SEASON}/standings`);
-  const progression = useApi<Envelope<ProgressionRow[]>>(`/season/${SEASON}/progression?top=5`);
-  const races = useApi<Envelope<Race[]>>("/races");
+  const { season } = useSeason();
+  const summary = useApi<Envelope<SeasonSummary>>(`/season/${season}/summary`);
+  const standings = useApi<Envelope<Standings>>(`/season/${season}/standings`);
+  const progression = useApi<Envelope<ProgressionRow[]>>(`/season/${season}/progression?top=5`);
+  const races = useApi<Envelope<Race[]>>(withSeason("/races", season));
   const pipeline = useApi<Envelope<PipelineStatus>>("/pipeline/status?limit=6");
   const ops = useApi<Envelope<Operations>>("/pipeline/operations");
 
@@ -30,7 +30,7 @@ export function Overview() {
         </Card>
       </div>
       <div className="grid g-3">
-        <Card title="Driver standings" sub="Grand Prix points (sprints not in source data)"
+        <Card title="Driver standings" sub={standings.data?.data.points_basis ?? "Grand Prix points"}
           right={<Provenance meta={standings.data?.meta} />}>
           <Async state={standings} height={420}>{(env) => <DriverTable standings={env.data} />}</Async>
         </Card>
@@ -111,7 +111,20 @@ function ProgressionChart({ rows }: { rows: ProgressionRow[] }) {
 
 function DriverTable({ standings }: { standings: Standings }) {
   const max = Math.max(...standings.drivers.map((d) => d.points), 1);
+  const withSprints = standings.drivers_with_sprints;
   return (
+    <>
+    {withSprints && (
+      <details style={{ marginBottom: 8 }}>
+        <summary className="faint" style={{ cursor: "pointer" }}>{standings.points_basis_with_sprints} · leader{" "}
+          <span className="mono">{withSprints[0]?.driver} {num(withSprints[0]?.points)}</span></summary>
+        <table className="data"><thead><tr><th>Pos</th><th>Driver</th><th className="r">GP</th><th className="r">Sprint</th><th className="r">Total</th></tr></thead>
+          <tbody>{withSprints.slice(0, 10).map((d) => (
+            <tr key={d.driver}><td className="mono">{d.standing}</td><td className="mono">{d.driver}</td>
+              <td className="r mono">{num(d.gp_points)}</td><td className="r mono">{num(d.sprint_points)}</td>
+              <td className="r mono">{num(d.points)}</td></tr>))}</tbody></table>
+      </details>
+    )}
     <div className="table-wrap" style={{ "--table-max": "430px" } as React.CSSProperties}>
       <table className="data">
         <thead><tr><th>Pos</th><th>Driver</th><th>Points</th><th className="r">Wins</th></tr></thead>
@@ -132,6 +145,7 @@ function DriverTable({ standings }: { standings: Standings }) {
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 

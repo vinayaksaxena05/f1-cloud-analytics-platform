@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, waitFor } from "@testing-library/react
 import { MemoryRouter } from "react-router-dom";
 import { ApiError, getJson, useApi } from "../api/client";
 import { ErrorState, Provenance } from "../components/ui";
+import { SeasonProvider } from "../lib/season";
 import { Overview } from "../pages/Overview";
 import { fixtureMeta, progressionFixture, standingsFixture, summaryFixture } from "./fixtures";
 
@@ -91,8 +92,9 @@ describe("Overview page", () => {
       "/pipeline/status": { body: { meta: fixtureMeta({ source: "aws-dynamodb" }),
         data: { summary: { counts: { SUCCEEDED: 24 }, datasets: 24, latest_update: null, duration_ms: null, with_warnings: 0 }, runs: [] } } },
       "/pipeline/operations": { status: 503, body: { code: "aws_unreachable", message: "offline" } },
+      "/seasons": { status: 404, body: { code: "not_found", message: "local API without seasons" } },
     });
-    render(<MemoryRouter><Overview /></MemoryRouter>);
+    render(<MemoryRouter><SeasonProvider><Overview /></SeasonProvider></MemoryRouter>);
     expect(await screen.findByText("24/24")).toBeInTheDocument();
     expect(screen.getByText("Lando Norris · 394 pts")).toBeInTheDocument();
     // VER appears in the progression legend and the standings table.

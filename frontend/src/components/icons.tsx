@@ -25,3 +25,6 @@ export const IconMoon = () => (
 export const IconRefresh = () => (
   <svg viewBox="0 0 24 24" {...base} aria-hidden><path d="M21 12a9 9 0 1 1-2.6-6.4" /><path d="M21 3v6h-6" /></svg>
 );
+export const IconSeasons = () => (
+  <svg viewBox="0 0 24 24" {...base} aria-hidden><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /><path d="M8 15h3M13 15h3" /></svg>
+);

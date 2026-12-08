@@ -35,6 +35,7 @@ class RaceInfo:
     location: str
     event_date: str
     source_folder: str
+    event_format: str = ""   # "" when the calendar does not record it (the 2025 sample calendar)
 
 
 def load_calendar(path: Path) -> dict[str, RaceInfo]:
@@ -43,8 +44,9 @@ def load_calendar(path: Path) -> dict[str, RaceInfo]:
         for row in csv.DictReader(handle):
             race_id = slugify_race(row["Race"])
             pretty = race_id.replace("_", " ").title().replace("Sao", "São")
-            races[race_id] = RaceInfo(race_id, int(row["RoundNumber"]), f"{pretty} Grand Prix",
-                                      row["Country"], row["Location"], row["EventDate"][:10], row["Race"])
+            name = row.get("EventName") or f"{pretty} Grand Prix"
+            races[race_id] = RaceInfo(race_id, int(row["RoundNumber"]), name, row["Country"], row["Location"],
+                                      row["EventDate"][:10], row["Race"], row.get("EventFormat") or "")
     return races
 
 

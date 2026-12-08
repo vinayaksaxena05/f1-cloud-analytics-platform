@@ -17,6 +17,7 @@ TEMPLATES = {
     "storage": ROOT / "infra" / "cloudformation" / "storage.yaml",
     "network": ROOT / "infra" / "cloudformation" / "network.yaml",
     "app": ROOT / "infra" / "cloudformation" / "app.yaml",
+    "hosting": ROOT / "infra" / "cloudformation" / "hosting.yaml",
 }
 
 # Cost guard. Only resource types verified as no-charge (or approved, tiny,
@@ -35,7 +36,16 @@ ALLOWED_RESOURCE_TYPES = frozenset({
     "AWS::SQS::Queue",
     "AWS::SNS::Topic", "AWS::SNS::Subscription",
     "AWS::CloudWatch::Alarm",
+    # Hosted APEX (docs/hosting-architecture.md). CloudFront pay-as-you-go has an
+    # always-free allowance of 1 TB transfer, 10M requests and 2M CloudFront
+    # Function invocations per month; OAC, cache/response-header policies and
+    # Lambda function URLs carry no charge of their own.
+    "AWS::CloudFront::Distribution", "AWS::CloudFront::OriginAccessControl", "AWS::CloudFront::Function",
+    "AWS::CloudFront::CachePolicy", "AWS::CloudFront::ResponseHeadersPolicy",
+    "AWS::Lambda::Url", "AWS::Lambda::EventSourceMapping",
 })
+MAX_LAMBDA_MEMORY_MB = 2048
+MAX_WORKER_CONCURRENCY = 3
 MAX_ALARMS_TOTAL = 10  # CloudWatch free tier: 10 standard-resolution alarm metrics
 
 
@@ -89,6 +99,40 @@ def cost_guard_violations(template: dict[str, Any]) -> list[str]:
             props = resource["Properties"]
             if "ProvisionedConcurrencyConfig" in props or props.get("EphemeralStorage", {}).get("Size", 512) > 512:
                 violations.append(f"{logical_id}: provisioned concurrency / extra ephemeral storage are billed")
+            if "SnapStart" in props:
+                violations.append(f"{logical_id}: SnapStart caching is billed for Python")
+            memory = props.get("MemorySize")
+            if isinstance(memory, int) and memory > MAX_LAMBDA_MEMORY_MB:
+                violations.append(f"{logical_id}: memory above {MAX_LAMBDA_MEMORY_MB} MB is not justified by measurement")
+        if resource_type == "AWS::Lambda::Url" and resource["Properties"].get("AuthType") != "AWS_IAM":
+            # A public (NONE) URL is accepted only as a declared interim mode with flood
+            # detection: an alarm on the function's invocations must exist in the template.
+            invocation_alarms = [r for r in template.get("Resources", {}).values()
+                                 if r["Type"] == "AWS::CloudWatch::Alarm"
+                                 and r["Properties"].get("Namespace") == "AWS/Lambda"
+                                 and r["Properties"].get("MetricName") == "Invocations"]
+            if not invocation_alarms:
+                violations.append(f"{logical_id}: a public function URL needs an AWS_IAM auth type, or an "
+                                  "invocation alarm in the same template")
+        if resource_type == "AWS::Lambda::EventSourceMapping":
+            scaling = resource["Properties"].get("ScalingConfig", {}).get("MaximumConcurrency")
+            if scaling is None:
+                violations.append(f"{logical_id}: event-source mappings must set ScalingConfig.MaximumConcurrency")
+        if resource_type == "AWS::CloudFront::Distribution":
+            config = resource["Properties"]["DistributionConfig"]
+            behaviors = [config.get("DefaultCacheBehavior", {}), *config.get("CacheBehaviors", [])]
+            if "Logging" in config:
+                violations.append(f"{logical_id}: standard logs to S3 add storage/request charges")
+            if "WebACLId" in config:
+                violations.append(f"{logical_id}: AWS WAF web ACLs bill monthly on pay-as-you-go")
+            if any(b.get("LambdaFunctionAssociations") for b in behaviors):
+                violations.append(f"{logical_id}: Lambda@Edge invocations are billed")
+            if any(b.get("RealtimeLogConfigArn") for b in behaviors):
+                violations.append(f"{logical_id}: real-time logs bill per line (Kinesis)")
+            if any(o.get("OriginShield", {}).get("Enabled") for o in config.get("Origins", [])):
+                violations.append(f"{logical_id}: Origin Shield is billed per request")
+            if any(b.get("ViewerProtocolPolicy") == "allow-all" for b in behaviors):
+                violations.append(f"{logical_id}: plain HTTP must not be served")
     return violations
 
 

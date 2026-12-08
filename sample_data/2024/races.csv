@@ -1,0 +1,25 @@
+RoundNumber,Race,Country,Location,EventDate,EventName,EventFormat
+1,bahrain,Bahrain,Sakhir,2024-03-02 00:00:00,Bahrain Grand Prix,conventional
+2,saudi_arabian,Saudi Arabia,Jeddah,2024-03-09 00:00:00,Saudi Arabian Grand Prix,conventional
+3,australian,Australia,Melbourne,2024-03-24 00:00:00,Australian Grand Prix,conventional
+4,japanese,Japan,Suzuka,2024-04-07 00:00:00,Japanese Grand Prix,conventional
+5,chinese,China,Shanghai,2024-04-21 00:00:00,Chinese Grand Prix,sprint_qualifying
+6,miami,USA,Miami,2024-05-05 00:00:00,Miami Grand Prix,sprint_qualifying
+7,emilia_romagna,Italy,Imola,2024-05-19 00:00:00,Emilia Romagna Grand Prix,conventional
+8,monaco,Monaco,Monte Carlo,2024-05-26 00:00:00,Monaco Grand Prix,conventional
+9,canadian,Canada,Montreal,2024-06-09 00:00:00,Canadian Grand Prix,conventional
+10,spanish,Spain,Barcelona,2024-06-23 00:00:00,Spanish Grand Prix,conventional
+11,austrian,Austria,Spielberg,2024-06-30 00:00:00,Austrian Grand Prix,sprint_qualifying
+12,british,UK,Silverstone,2024-07-07 00:00:00,British Grand Prix,conventional
+13,hungarian,Hungary,Budapest,2024-07-21 00:00:00,Hungarian Grand Prix,conventional
+14,belgian,Belgium,Spa,2024-07-28 00:00:00,Belgian Grand Prix,conventional
+15,dutch,Netherlands,Zandvoort,2024-08-25 00:00:00,Dutch Grand Prix,conventional
+16,italian,Italy,Monza,2024-09-01 00:00:00,Italian Grand Prix,conventional
+17,azerbaijan,Azerbaijan,Baku,2024-09-15 00:00:00,Azerbaijan Grand Prix,conventional
+18,singapore,Singapore,Marina Bay,2024-09-22 00:00:00,Singapore Grand Prix,conventional
+19,united_states,USA,Austin,2024-10-20 00:00:00,United States Grand Prix,sprint_qualifying
+20,mexico_city,Mexico,Mexico City,2024-10-27 00:00:00,Mexico City Grand Prix,conventional
+21,são_paulo,Brazil,São Paulo,2024-11-03 00:00:00,São Paulo Grand Prix,sprint_qualifying
+22,las_vegas,USA,Las Vegas,2024-11-23 00:00:00,Las Vegas Grand Prix,conventional
+23,qatar,Qatar,Lusail,2024-12-01 00:00:00,Qatar Grand Prix,sprint_qualifying
+24,abu_dhabi,UAE,Abu Dhabi,2024-12-08 00:00:00,Abu Dhabi Grand Prix,conventional

@@ -8,14 +8,14 @@ from pydantic import BaseModel, Field
 
 T = TypeVar("T")
 
-Source = Literal["aws-s3", "aws-dynamodb", "aws-ops", "local-telemetry", "local-demo"]
+Source = Literal["aws-s3", "aws-dynamodb", "aws-ops", "local-telemetry", "local-demo", "aws-telemetry"]
 
 
 class Meta(BaseModel):
     source: Source = Field(description="Where the data came from")
     verified: bool = Field(description="True only for data read from the deployed AWS platform or the local "
                                        "telemetry source; False for demo data")
-    mode: Literal["cloud", "demo"]
+    mode: Literal["cloud", "demo", "hosted"]
     generated_at: str
     synced_at: str | None = Field(None, description="When the local S3 mirror was last refreshed")
     cache_age_s: float | None = None
@@ -59,6 +59,7 @@ class RaceListItem(BaseModel):
     country: str
     location: str
     event_date: str
+    event_format: str = ""
     processed: bool
     winner: str | None = None
     winner_team: str | None = None

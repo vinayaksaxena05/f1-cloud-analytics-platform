@@ -262,3 +262,16 @@ def test_openapi_documents_all_routes(demo_client):
     for route in ("/api/health", "/api/season/{season_id}/summary", "/api/races", "/api/races/{race_id}/pit-stops",
                   "/api/telemetry/{race_id}/{driver}/laps/{lap}", "/api/pipeline/status", "/api/datasets"):
         assert route in paths
+
+
+def test_local_api_lists_its_single_protected_season(demo_client):
+    body = demo_client.get("/api/seasons").json()
+    assert [s["season"] for s in body["data"]["seasons"]] == [2025]
+    assert body["data"]["policy"]["jobs_enabled"] is False and body["data"]["seasons"][0]["protected"] is True
+
+
+def test_season_query_parameter_is_accepted_by_race_routes(demo_client):
+    # The frontend appends ?season= to every read; the local API serves its configured season.
+    assert demo_client.get("/api/races?season=2025").status_code == 200
+    assert demo_client.get("/api/races/monaco/results?season=2025").status_code == 200
+    assert demo_client.get("/api/season/2024/summary").json()["code"] == "season_not_available"

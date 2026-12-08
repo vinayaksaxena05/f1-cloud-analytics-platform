@@ -211,3 +211,11 @@ table.data tr.clickable { cursor: pointer; }
   .g-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .span-2 { grid-column: auto; }
 }
+
+/* Hosted APEX: season processing */
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+.progress { display: flex; height: 8px; border-radius: 4px; background: var(--bg-raised); overflow: hidden; margin: 14px 0 6px; }
+.progress .ok { background: var(--ok); }
+.progress .bad { background: var(--bad); }
+.season-select { display: flex; align-items: center; gap: 6px; }

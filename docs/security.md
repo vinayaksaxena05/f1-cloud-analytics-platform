@@ -86,3 +86,51 @@ The Lambda runs in private subnets. The VPC has no internet gateway, no NAT and 
 | Path traversal in local storage | `LocalStorage` refuses keys resolving outside its root |
 | Credential leakage | no secrets in code, config, environment or logs; masked account IDs |
 | Destructive cleanup | dry-run default, exact-bucket confirmation, name-scoped deletion only |
+
+## 7. Hosted APEX and season processing (added 2026-10-12)
+
+Template: `infra/cloudformation/hosting.yaml`. Static checks: `tests/test_infra.py`. Behaviour: `tests/test_hosted_api.py`, `tests/test_jobs.py`, `tests/test_season_worker.py`.
+
+### 7.1 Exposure
+
+| Surface | Who can reach it | Control |
+|---|---|---|
+| `https://<id>.cloudfront.net` | anyone | HTTPS only (HTTP is redirected); TLS 1.2+ to origins; security headers (HSTS 1 y, CSP `default-src 'self'`, `frame-ancestors 'none'`, nosniff, strict referrer) |
+| Site bucket | **CloudFront only** | Block Public Access on; bucket policy allows `s3:GetObject` (and `ListBucket` for honest 404s) to `cloudfront.amazonaws.com` **only with `AWS:SourceArn` = this distribution**; TLS-only deny |
+| Data-lake bucket | unchanged: **never** a CloudFront origin | raw inputs, processed laps and curated CSVs are not reachable from the internet |
+| API function URL | **CloudFront only** | `AuthType: AWS_IAM`; CloudFront signs with origin access control (SigV4); the Lambda permissions name the distribution ARN. A direct unsigned call is rejected (verified live, [validation-report.md](validation-report.md)). |
+| Edge router (CloudFront Function) | every request | allow-lists `/api/<known routes>`, `/data/v1/<year>/<safe path>.json`, `/assets/*`; only GET/HEAD (+POST for `/api`); URIs at most 200 characters; everything else is answered at the edge |
+
+Only these are published: the frontend build and **deliberately derived** JSON (summaries, per-race tables, one lap trace per driver). No raw files, no credentials, no account IDs (masked in every response), no Lambda environment.
+
+### 7.2 Who can start compute
+
+* `POST /api/jobs` and `POST /api/jobs/<id>/retry` require the **operator token** in `X-Apex-Operator-Token`. This is a custom header, because the CloudFront origin-access signature uses `Authorization`.
+* The function stores only the SHA-256 of the token (a NoEcho stack parameter) and compares in constant time (`hmac.compare_digest`). An empty hash disables submission entirely (503 `jobs_disabled`).
+* The token is a 256-bit random value (`secrets.token_urlsafe(32)`), written only to `.apex/operator-token.txt` (git-ignored) and kept by the browser in `sessionStorage` for one tab session.
+* Even with the token: one active job, 3 per UTC day, seasons 2018 to 2025 only, 2025 refused, 2 workers, 600 s per invocation, 90-minute job lease.
+* **No user input becomes code, a command or a path.** The body is at most 2 KB of JSON with three typed fields (`season: int`, `reprocess: bool`, `include_telemetry: bool`); unknown fields are rejected. Workers take the season from the job record, races from the season's own calendar, and build every S3 key in `etl/lake.py`. Message types other than plan/race/finalize are ignored.
+
+Limitation: a shared operator token suits a single-operator demo, not multiple users. The production path is Cognito sign-in with per-user authorisation ([hosting-architecture.md](hosting-architecture.md) section 8).
+
+### 7.3 New roles (least privilege)
+
+| Role | Allowed | Notably not allowed |
+|---|---|---|
+| `ApiRole` | job/season/lock/quota items only (`dynamodb:LeadingKeys` condition); `Scan` for status lists; `sqs:SendMessage` to the job queue; enable **only the worker's** event-source mapping (`lambda:FunctionArn` condition); read-only describe of the ETL and worker functions, queues and topic subscriptions; CloudWatch reads | any S3 access; writing race-run items; invoking functions |
+| `WorkerRole` | read the lake; write `raw/*` (as the operator ingest script does); write **only** worker-owned outputs (`driving_style`, `session_results`, `telemetry_laps`, calendar and validation files); **explicit Deny on `raw/2025/*`, `processed/2025/*`, `curated/2025/*`**; job items via `LeadingKeys`; invoke the ETL function; consume and produce on its own queue; toggle its own trigger; publish `data/v1/*` to the site bucket | writing the ETL-owned curated datasets; deleting anything; any other bucket, table, function or queue |
+| `EtlRole` | **unchanged**: still cannot write `raw/`, so the recursion guard holds | none |
+
+The worker can write `raw/`, but S3 events never trigger it: its only trigger is the SQS queue, which only the API and the worker can write to. So no loop exists.
+
+### 7.4 Threats added by hosting
+
+| Threat | Mitigation |
+|---|---|
+| Anonymous user triggers unlimited compute | token + lock + daily quota + concurrency cap + runtime limits; refused requests never enable the worker trigger (tested) |
+| Token brute force | 256-bit token, constant-time compare. Limitation: no lockout without WAF |
+| Path traversal or injection through the URL | edge allow-list; frontend resolver regexes; API regexes; S3 keys built server-side |
+| Overwriting the verified 2025 baseline | API refuses (409); IAM Deny in the worker role; a failed reprocess never downgrades a season's registry status |
+| Data exposure through the site bucket | separate bucket; only derived JSON published; the lake is never an origin |
+| Credit exhaustion by a request flood | [cost-report.md](cost-report.md) section 7.4: edge caching, alarm, kill switch. Residual risk: no automatic stop |
+| Clickjacking, MIME sniffing, protocol downgrade | response-headers policy (frame DENY, nosniff, HSTS) |

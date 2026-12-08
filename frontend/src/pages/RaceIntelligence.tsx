@@ -5,11 +5,14 @@ import type { Envelope, Lap, PitStop, Race, RacePace, RaceResult, Stint, Weather
 import { ChartTooltip, axisProps } from "../charts/ChartTooltip";
 import { Async, Card, Empty, Field, Provenance } from "../components/ui";
 import { lapTime, num, pct, signed } from "../lib/format";
+import { useSeason, withSeason } from "../lib/season";
 import { SERIES, compoundColor, compoundLetter } from "../lib/theme";
 
 export function RaceIntelligence() {
-  const races = useApi<Envelope<Race[]>>("/races");
+  const { season } = useSeason();
+  const races = useApi<Envelope<Race[]>>(withSeason("/races", season));
   const [raceId, setRaceId] = useState("");
+  useEffect(() => { setRaceId(""); }, [season]);
   useEffect(() => {
     const list = races.data?.data ?? [];
     if (!raceId && list.length) setRaceId([...list].reverse().find((r) => r.processed)?.race_id ?? list[0].race_id);
@@ -18,7 +21,7 @@ export function RaceIntelligence() {
 
   return (
     <div className="grid" style={{ gridTemplateColumns: "260px minmax(0, 1fr)", alignItems: "start" }}>
-      <Card title="Races" sub="2025 · round order" right={<Provenance meta={races.data?.meta} />}
+      <Card title="Races" sub={`${season} · round order`} right={<Provenance meta={races.data?.meta} />}
         style={{ position: "sticky", top: 76, maxHeight: "calc(100vh - 100px)", overflow: "auto", padding: 12 }}>
         <Async state={races} height={500}>
           {(env) => (
@@ -29,7 +32,8 @@ export function RaceIntelligence() {
                   style={{ cursor: r.processed ? "pointer" : "default", opacity: r.processed ? 1 : 0.45, padding: "7px 8px",
                     borderRadius: 8, background: r.race_id === raceId ? "var(--accent-soft)" : undefined }}>
                   <span className="mono faint" style={{ width: 22 }}>{r.round}</span>
-                  <span style={{ flex: 1 }}>{r.name.replace(" Grand Prix", "")}</span>
+                  <span style={{ flex: 1 }}>{r.name.replace(" Grand Prix", "")}
+                    {r.event_format && r.event_format !== "conventional" && <span className="faint" title={r.event_format}> · sprint</span>}</span>
                   <span className="mono faint">{r.winner ?? ""}</span>
                 </li>
               ))}
@@ -37,18 +41,18 @@ export function RaceIntelligence() {
           )}
         </Async>
       </Card>
-      {race ? <RaceDetail race={race} key={race.race_id} /> : <Card><Empty>Select a race.</Empty></Card>}
+      {race ? <RaceDetail race={race} season={season} key={`${season}-${race.race_id}`} /> : <Card><Empty>Select a race.</Empty></Card>}
     </div>
   );
 }
 
-function RaceDetail({ race }: { race: Race }) {
+function RaceDetail({ race, season }: { race: Race; season: number }) {
   const base = `/races/${race.race_id}`;
-  const results = useApi<Envelope<RaceResult[]>>(`${base}/results`);
-  const pace = useApi<Envelope<RacePace[]>>(`${base}/pace`);
-  const stints = useApi<Envelope<Stint[]>>(`${base}/stints`);
-  const pits = useApi<Envelope<PitStop[]>>(`${base}/pit-stops`);
-  const weather = useApi<Envelope<Weather[]>>(`${base}/weather`);
+  const results = useApi<Envelope<RaceResult[]>>(withSeason(`${base}/results`, season));
+  const pace = useApi<Envelope<RacePace[]>>(withSeason(`${base}/pace`, season));
+  const stints = useApi<Envelope<Stint[]>>(withSeason(`${base}/stints`, season));
+  const pits = useApi<Envelope<PitStop[]>>(withSeason(`${base}/pit-stops`, season));
+  const weather = useApi<Envelope<Weather[]>>(withSeason(`${base}/weather`, season));
   const finishOrder = (results.data?.data ?? []).map((r) => r.driver);
 
   return (
@@ -97,7 +101,7 @@ function RaceDetail({ race }: { race: Race }) {
           right={<Provenance meta={pits.data?.meta} />}>
           <Async state={pits} height={320}>{(env) => <PitTable rows={env.data} />}</Async>
         </Card>
-        <LapComparison raceId={race.race_id} drivers={finishOrder} />
+        <LapComparison raceId={race.race_id} season={season} drivers={finishOrder} />
       </div>
     </div>
   );
@@ -251,11 +255,11 @@ function PitTable({ rows }: { rows: PitStop[] }) {
   );
 }
 
-function LapComparison({ raceId, drivers }: { raceId: string; drivers: string[] }) {
+function LapComparison({ raceId, season, drivers }: { raceId: string; season: number; drivers: string[] }) {
   const [pair, setPair] = useState<[string, string]>(["", ""]);
   useEffect(() => { if (drivers.length >= 2) setPair([drivers[0], drivers[1]]); }, [drivers.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const a = useApi<Envelope<Lap[]>>(pair[0] ? `/races/${raceId}/laps?driver=${pair[0]}&limit=200` : null);
-  const b = useApi<Envelope<Lap[]>>(pair[1] ? `/races/${raceId}/laps?driver=${pair[1]}&limit=200` : null);
+  const a = useApi<Envelope<Lap[]>>(pair[0] ? `/races/${raceId}/laps?driver=${pair[0]}&limit=200&season=${season}` : null);
+  const b = useApi<Envelope<Lap[]>>(pair[1] ? `/races/${raceId}/laps?driver=${pair[1]}&limit=200&season=${season}` : null);
   const data = useMemo(() => {
     const rows = new Map<number, { lap: number; a?: number | null; b?: number | null }>();
     const put = (laps: Lap[] | undefined, key: "a" | "b") => laps?.forEach((l) => {

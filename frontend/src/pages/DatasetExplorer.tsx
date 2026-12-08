@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useApi } from "../api/client";
 import type { DatasetInfo, DatasetPreview, Envelope, Race } from "../api/types";
 import { Async, Card, Empty, Field, Provenance } from "../components/ui";
+import { isHosted } from "../api/hosted";
 import { bytes, num, relative, utc } from "../lib/format";
+import { useSeason, withSeason } from "../lib/season";
 
 const PAGE = 25;
 
@@ -10,8 +12,9 @@ export function DatasetExplorer() {
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 250); return () => clearTimeout(t); }, [search]);
-  const catalog = useApi<Envelope<DatasetInfo[]>>(`/datasets${debounced ? `?search=${encodeURIComponent(debounced)}` : ""}`);
-  const races = useApi<Envelope<Race[]>>("/races");
+  const { season, setSeason, available } = useSeason();
+  const catalog = useApi<Envelope<DatasetInfo[]>>(withSeason(`/datasets${debounced ? `?search=${encodeURIComponent(debounced)}` : ""}`, season));
+  const races = useApi<Envelope<Race[]>>(withSeason("/races", season));
   const [selected, setSelected] = useState<string>("race_results");
 
   const datasets = catalog.data?.data ?? [];
@@ -19,7 +22,8 @@ export function DatasetExplorer() {
 
   return (
     <>
-      <Card title="Catalog" sub="Datasets in the S3 lake (curated + processed zones), mirrored locally for querying"
+      <Card title="Catalog" sub={isHosted() ? "Datasets in the S3 lake (curated + processed zones), published per season"
+        : "Datasets in the S3 lake (curated + processed zones), mirrored locally for querying"}
         right={<>
           <Field label="Search" htmlFor="ds-search">
             <input id="ds-search" className="input" placeholder="name or description…" value={search}
@@ -51,13 +55,17 @@ export function DatasetExplorer() {
           )}
         </Async>
       </Card>
-      {current && <DatasetDetail dataset={current} races={races.data?.data ?? []} />}
+      {current && <DatasetDetail key={`${season}-${current.name}`} dataset={current} races={races.data?.data ?? []}
+        season={season} seasons={available} setSeason={setSeason} />}
     </>
   );
 }
 
-function DatasetDetail({ dataset, races }: { dataset: DatasetInfo; races: Race[] }) {
-  const [raceId, setRaceId] = useState("");
+function DatasetDetail({ dataset, races, season, seasons, setSeason }: {
+  dataset: DatasetInfo; races: Race[]; season: number; seasons: number[]; setSeason: (s: number) => void;
+}) {
+  // Hosted previews are published per race (bounded files), so a race is always selected there.
+  const [raceId, setRaceId] = useState(isHosted() ? dataset.partitions[0] ?? "" : "");
   const [driver, setDriver] = useState("");
   const [offset, setOffset] = useState(0);
   useEffect(() => { setOffset(0); }, [dataset.name, raceId, driver]);
@@ -65,7 +73,8 @@ function DatasetDetail({ dataset, races }: { dataset: DatasetInfo; races: Race[]
   const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
   if (raceId) params.set("race_id", raceId);
   if (driver && hasDriver) params.set("driver", driver);
-  const preview = useApi<Envelope<DatasetPreview>>(`/datasets/${dataset.name}/preview?${params}`);
+  params.set("season", String(season));
+  const preview = useApi<Envelope<DatasetPreview>>(raceId || !isHosted() ? `/datasets/${dataset.name}/preview?${params}` : null);
   const total = preview.data?.meta.total ?? 0;
   const partitions = new Set(dataset.partitions);
 
@@ -95,13 +104,17 @@ function DatasetDetail({ dataset, races }: { dataset: DatasetInfo; races: Race[]
           </table>
         </div>
       </Card>
-      <Card title={<span className="mono">{dataset.name}</span>} sub="Preview (paginated, read from the local mirror)"
+      <Card title={<span className="mono">{dataset.name}</span>} sub={isHosted() ? "Preview (paginated, one race per file)" : "Preview (paginated, read from the local mirror)"}
         right={<Provenance meta={preview.data?.meta} />}>
         <div className="controls" style={{ marginBottom: 12 }}>
-          <Field label="Season"><select className="select" disabled value="2025"><option>2025</option></select></Field>
+          <Field label="Season" htmlFor="ds-season">
+            <select id="ds-season" className="select" value={season} onChange={(e) => setSeason(Number(e.target.value))}>
+              {seasons.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </Field>
           <Field label="Race" htmlFor="ds-race">
             <select id="ds-race" className="select" value={raceId} onChange={(e) => setRaceId(e.target.value)}>
-              <option value="">All races</option>
+              {!isHosted() && <option value="">All races</option>}
               {races.filter((r) => partitions.has(r.race_id)).map((r) => <option key={r.race_id} value={r.race_id}>R{r.round} · {r.name}</option>)}
             </select>
           </Field>

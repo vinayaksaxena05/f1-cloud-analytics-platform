@@ -1,0 +1,6 @@
+# Season-worker Lambda dependencies (python3.13, arm64). Installed as Linux wheels
+# by scripts/package_lambda.py; boto3 is provided by the Lambda runtime.
+# Plotting, live-timing and auth extras of FastF1 are pruned after install: a full
+# session load was verified with those modules blocked (docs/ec2-worker.md, section 2).
+fastf1==3.8.3
+duckdb==1.5.6

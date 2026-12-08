@@ -15,7 +15,7 @@ from pathlib import Path
 
 import duckdb
 
-from etl.schemas import CURATED_SCHEMAS, DRIVING_STYLE_SCHEMA
+from etl.schemas import CURATED_SCHEMAS, DRIVING_STYLE_SCHEMA, SESSION_RESULTS_SCHEMA
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +38,11 @@ _TYPES: dict[str, str] = {
     "samples": "BIGINT", "max_speed_kph": "DOUBLE", "avg_speed_kph": "DOUBLE",
     "full_throttle_ratio": "DOUBLE", "braking_ratio": "DOUBLE", "coasting_ratio": "DOUBLE",
     "drs_open_ratio": "DOUBLE", "avg_rpm": "DOUBLE", "gear_changes_per_km": "DOUBLE",
+    "position": "INTEGER", "q1_s": "DOUBLE", "q2_s": "DOUBLE", "q3_s": "DOUBLE",
 }
 
-DATASETS: dict[str, tuple[str, ...]] = {**CURATED_SCHEMAS, "driving_style": DRIVING_STYLE_SCHEMA}
+DATASETS: dict[str, tuple[str, ...]] = {**CURATED_SCHEMAS, "driving_style": DRIVING_STYLE_SCHEMA,
+                                        "session_results": SESSION_RESULTS_SCHEMA}
 
 
 def _columns_clause(columns: tuple[str, ...]) -> str:

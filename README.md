@@ -1,5 +1,9 @@
 # F1 Cloud Analytics Platform
 
+**Live site:** <https://nuzvgktnt6tgecmgkm55n6cb3q0hgvjw.lambda-url.us-east-1.on.aws/> (APEX, 2025 season)
+
+**Docs:** [Final report](docs/final-report.md) · [Architecture](docs/architecture.md) · [Hosting architecture](docs/hosting-architecture.md) · [Multi-season processing](docs/multi-season-processing.md) · [All documents](#documentation)
+
 A cloud-native Formula 1 analytics platform on AWS. The data path is:
 
 1. Race data is validated locally.
@@ -19,6 +23,32 @@ local CSVs ─ingest─► S3 raw/ ─_manifest.json event─► Lambda (private
                                                           └─ failures after 2 retries ─► SQS DLQ
 S3 curated/ ─sync─► DuckDB views ─► dist/dashboard.html (static, offline) · app/api.py (HA reference tier)
 ```
+
+## Hosted APEX and multi-season processing (2026-10-12)
+
+**Live site (2025 season):** <https://nuzvgktnt6tgecmgkm55n6cb3q0hgvjw.lambda-url.us-east-1.on.aws/>
+
+> **Current state.** The site runs in **interim edge mode**: a public HTTPS Lambda function URL serves the private site bucket, because CloudFront needs AWS Support account verification on this new account. Switching to the CloudFront design is one config value plus `deploy_hosting.py` ([hosting-architecture.md](docs/hosting-architecture.md) section 0). Season processing is deployed but **disabled** (`jobs.submission_enabled = false`); no other season has been processed yet.
+
+Target design: APEX is **hosted entirely on AWS**. A CloudFront URL serves the React app from a private S3 bucket. Analytics are pre-published as static JSON per season, and a small Lambda API (function URL behind CloudFront origin access control) handles seasons, jobs and pipeline status. From the **Seasons** page a user can request processing of another season (2018–2025). A token-gated job runs a Lambda worker with FastF1, at most 2 races in parallel, that feeds the **unchanged** race ETL. The worker validates the season across races and publishes it. 2025 stays the protected, verified baseline. No EC2: Lambda fits the measured workload inside the always-free allowance ([ec2-worker.md](docs/ec2-worker.md)).
+
+```bash
+python scripts/deploy_hosting.py --plan      # read-only
+python scripts/deploy_hosting.py             # creates stack f1cap-hosting (typed confirmation)
+python scripts/publish_site.py --season 2025 --telemetry-source ../formula1-data-analysis/data/raw
+python scripts/deploy_site.py                # release the frontend (rollback: --rollback <id>)
+python scripts/submit_job.py --season 2024   # same request the UI sends (token from .apex/operator-token.txt)
+python scripts/job_ops.py status             # operator view; recover / finalize / dlq
+python scripts/site_kill_switch.py --disable # emergency stop
+```
+
+| Document | Contents |
+|---|---|
+| [Hosting architecture](docs/hosting-architecture.md) | diagram, design choices, static API, caching, rollback, abuse controls, HA reference |
+| [Multi-season processing](docs/multi-season-processing.md) | workflow, state machines, concurrency control, data layout, FastF1 limitations, data quality |
+| [EC2 worker evaluation](docs/ec2-worker.md) | measurements, Lambda vs EC2 (stop / terminate), costed EC2 design, recovery |
+| [Validation report](docs/validation-report.md) | tests, live verification, the live 2024 job |
+| [Disaster recovery](docs/disaster-recovery.md) | scenarios and procedures for the hosted components |
 
 ## APEX: the interactive app (one command)
 

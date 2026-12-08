@@ -33,7 +33,8 @@ def allowed(key: str, season: int) -> bool:
     if key.startswith(f"curated/{season}/"):
         return key.endswith(".csv")
     if key.startswith(f"processed/{season}/"):
-        return key.endswith(("/laps_clean.csv", "/_SUCCESS.json")) or "/_rejections/" in key
+        return (key.endswith(("/laps_clean.csv", "/_SUCCESS.json")) or "/_rejections/" in key
+                or key == f"processed/{season}/_calendar.csv")
     return False
 
 

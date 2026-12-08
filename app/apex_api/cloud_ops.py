@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from app.apex_api.errors import from_aws, mask
+from etl.jobs import is_race_run_key
 from etl.status import DynamoStatusStore
 
 
@@ -59,7 +60,9 @@ class CloudOps:
                 ddb = self.client("dynamodb")
                 items = []
                 for page in ddb.get_paginator("scan").paginate(TableName=self.s.status_table):
-                    items += [DynamoStatusStore._from_attr({"M": item}) for item in page["Items"]]
+                    items += [DynamoStatusStore._from_attr({"M": item}) for item in page["Items"]
+                              # The table also holds season-job items (job#, season#, lock#, quota#).
+                              if is_race_run_key(item["dataset_id"]["S"])]
                 return sorted(items, key=lambda i: i.get("updated_at") or "", reverse=True)
             except Exception as exc:  # noqa: BLE001
                 raise from_aws(exc, "DynamoDB scan") from exc
@@ -87,7 +90,8 @@ class CloudOps:
             "on_failure_destination": mask(on_failure.split(":")[-1]) if on_failure else None,
         }
 
-    def lambda_metrics(self, hours: int = 24) -> dict[str, Any]:
+    def lambda_metrics(self, hours: int = 24, function: str | None = None) -> dict[str, Any]:
+        function = function or self.s.etl_function
         try:
             cw = self.client("cloudwatch")
             end = datetime.now(timezone.utc)
@@ -97,7 +101,7 @@ class CloudOps:
                                  ("Duration", "Average")):
                 points = cw.get_metric_statistics(
                     Namespace="AWS/Lambda", MetricName=metric, StartTime=start, EndTime=end, Period=3600,
-                    Statistics=[stat], Dimensions=[{"Name": "FunctionName", "Value": self.s.etl_function}],
+                    Statistics=[stat], Dimensions=[{"Name": "FunctionName", "Value": function}],
                 )["Datapoints"]
                 values = [p[stat] for p in points]
                 if stat == "Sum":
@@ -108,15 +112,16 @@ class CloudOps:
         except Exception as exc:  # noqa: BLE001
             raise from_aws(exc, "CloudWatch metrics") from exc
 
-    def dlq(self) -> dict[str, Any]:
+    def dlq(self, queue: str | None = None) -> dict[str, Any]:
+        queue = queue or self.s.dlq
         try:
             sqs = self.client("sqs")
-            url = sqs.get_queue_url(QueueName=self.s.dlq)["QueueUrl"]
+            url = sqs.get_queue_url(QueueName=queue)["QueueUrl"]
             attrs = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=[
                 "ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible", "MessageRetentionPeriod"])["Attributes"]
         except Exception as exc:  # noqa: BLE001
             raise from_aws(exc, "SQS describe") from exc
-        return {"queue_name": self.s.dlq, "visible": int(attrs["ApproximateNumberOfMessages"]),
+        return {"queue_name": queue, "visible": int(attrs["ApproximateNumberOfMessages"]),
                 "in_flight": int(attrs["ApproximateNumberOfMessagesNotVisible"]),
                 "retention_days": int(attrs["MessageRetentionPeriod"]) // 86400}
 
@@ -152,10 +157,27 @@ class CloudOps:
         return {"topic": self.s.alerts_topic, "subscriptions": len(subs),
                 "pending_confirmation": sum(1 for s in subs if s["SubscriptionArn"] == "PendingConfirmation")}
 
+    def worker(self) -> dict[str, Any]:
+        """The season worker, reported separately from the ETL pipeline it feeds."""
+        try:
+            fn = self.client("lambda").get_function_configuration(FunctionName=self.s.worker_function)
+        except Exception as exc:  # noqa: BLE001
+            raise from_aws(exc, "Lambda describe (worker)") from exc
+        return {
+            "function_name": fn["FunctionName"], "runtime": fn["Runtime"], "memory_mb": fn["MemorySize"],
+            "timeout_s": fn["Timeout"], "state": fn.get("State"), "last_modified": fn["LastModified"],
+            "code_size_bytes": fn["CodeSize"], "in_vpc": bool(fn.get("VpcConfig", {}).get("SubnetIds")),
+            "max_concurrency": getattr(self.s, "worker_concurrency", None),
+            "metrics": self.lambda_metrics(function=self.s.worker_function),
+            "queue": self.dlq(self.s.job_queue), "dlq": self.dlq(self.s.job_dlq),
+        }
+
     def operations(self) -> tuple[dict[str, Any], float]:
         def load() -> dict[str, Any]:
             parts = {"lambda": self.lambda_info, "metrics": self.lambda_metrics, "dlq": self.dlq,
                      "alarms": self.alarms, "alerts": self.alert_subscription}
+            if getattr(self.s, "worker_function", None):
+                parts["worker"] = self.worker
             with ThreadPoolExecutor(max_workers=len(parts)) as pool:
                 futures = {name: pool.submit(fn) for name, fn in parts.items()}
                 return {name: future.result() for name, future in futures.items()}  # first error propagates

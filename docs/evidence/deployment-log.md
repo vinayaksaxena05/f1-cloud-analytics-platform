@@ -552,3 +552,152 @@ demo mode: meta.verified=false + warning on every response; /api/pipeline/operat
 no-credential paths: bogus profile -> "The config profile (...) could not be found"; invalid key -> InvalidClientTokenId; exit 2, cloud never reported healthy.
 tests: backend 121 passed / 6 live skipped; live 6 passed; frontend 17 passed; tsc clean.
 ```
+
+## 2026-10-12 06:47:22 UTC - hosting plan (read-only)
+
+```text
+CreateStack (entire stack) 
+```
+
+## 2026-10-12 07:12:33 UTC - preflight (PASS)
+
+```text
+[PASS] identity: account 1234****9012, principal user/<iam-user>
+[PASS] region: us-east-1
+[PASS] account plan: FREE / ACTIVE, credits 179.74 USD, plan ends in 138 days (Free plan accounts close at expiry unless upgraded)
+[PASS] lambda limits: concurrency 10 (reserved concurrency not possible below 100; bounded by account limit), max zipped code 50 MB
+[PASS] cost guard storage: 3 resources, all on the zero-cost allowlist
+[PASS] template storage: valid
+[PASS] cost guard network: 9 resources, all on the zero-cost allowlist
+[PASS] template network: valid
+[PASS] cost guard app: 11 resources, all on the zero-cost allowlist
+[PASS] template app: valid
+[PASS] cost guard hosting: 24 resources, all on the zero-cost allowlist
+[PASS] template hosting: valid
+[PASS] alarm budget: 7 alarms after deploy in us-east-1 (free tier 10)
+[PASS] stack f1cap-storage: CREATE_COMPLETE
+[PASS] stack f1cap-network: CREATE_COMPLETE
+[PASS] stack f1cap-app: CREATE_COMPLETE
+[PASS] bucket name: exists, owned by this account and managed by our stack
+[PASS] dynamodb table: exists and managed by our stack
+[PASS] lambda function: exists and managed by our stack
+[PASS] sqs queue: exists and managed by our stack
+[PASS] log group: managed by our stack
+[PASS] sns topic: managed by our stack
+```
+
+## 2026-10-12 07:34:12 UTC - hosting deploy blocked: CloudFront account verification
+
+```text
+f1cap-hosting CREATE failed at Distribution: CloudFront AccessDenied - "Your account must be verified before you can add new CloudFront resources. To verify your account, please contact AWS Support" (request 0b6b1d0e-2bcc-4897-9c52-fb43f6ca288b)
+automatic rollback: ROLLBACK_COMPLETE; only the empty retained site bucket remained (0 object versions, 0 delete markers)
+cleanup: failed stack record deleted; empty site bucket deleted; existing stacks and data lake untouched
+decision (user): interim public Lambda function URL now (EdgeMode=lambda-url), CloudFront after AWS Support verification
+```
+
+## 2026-10-12 07:40:18 UTC - deploy hosting
+
+```text
+api package artifacts/lambda/f1cap-apex-api-86038dddd2dd6040.zip
+worker package artifacts/lambda/f1cap-season-worker-83df4bb9d5e5ef96.zip (75547907 bytes)
+season processing disabled (jobs.submission_enabled = false): no token deployed
+f1cap-hosting: Add ApiErrorsAlarm (AWS::CloudWatch::Alarm)
+f1cap-hosting: Add ApiFunctionUrl (AWS::Lambda::Url)
+f1cap-hosting: Add ApiFunction (AWS::Lambda::Function)
+f1cap-hosting: Add ApiInvocationsAlarm (AWS::CloudWatch::Alarm)
+f1cap-hosting: Add ApiLogGroup (AWS::Logs::LogGroup)
+f1cap-hosting: Add ApiRole (AWS::IAM::Role)
+f1cap-hosting: Add JobDeadLetterQueue (AWS::SQS::Queue)
+f1cap-hosting: Add JobDlqAlarm (AWS::CloudWatch::Alarm)
+f1cap-hosting: Add JobQueue (AWS::SQS::Queue)
+f1cap-hosting: Add PublicInvokeViaUrlPermission (AWS::Lambda::Permission)
+f1cap-hosting: Add PublicUrlPermission (AWS::Lambda::Permission)
+f1cap-hosting: Add SiteBucketPolicy (AWS::S3::BucketPolicy)
+f1cap-hosting: Add SiteBucket (AWS::S3::Bucket)
+f1cap-hosting: Add WorkerErrorsAlarm (AWS::CloudWatch::Alarm)
+f1cap-hosting: Add WorkerEventSource (AWS::Lambda::EventSourceMapping)
+f1cap-hosting: Add WorkerFunction (AWS::Lambda::Function)
+f1cap-hosting: Add WorkerLogGroup (AWS::Logs::LogGroup)
+f1cap-hosting: Add WorkerRole (AWS::IAM::Role)
+site url https://nuzvgktnt6tgecmgkm55n6cb3q0hgvjw.lambda-url.us-east-1.on.aws/
+```
+
+## 2026-10-12 08:04:35 UTC - site release
+
+```text
+release 20261012074226-11787e4-dirty
+90 assets (90 new)
+index.html changed=True
+invalidation not needed (lambda-url edge mode: no CDN cache; index.html is no-cache)
+url https://nuzvgktnt6tgecmgkm55n6cb3q0hgvjw.lambda-url.us-east-1.on.aws/
+```
+
+## 2026-10-12 08:25:36 UTC - publish season 2025
+
+```text
+command: python scripts/publish_site.py --season 2025 --telemetry-source ../formula1-data-analysis/data/raw
+australian: 17 lap traces
+chinese: 20 lap traces
+japanese: 20 lap traces
+bahrain: 20 lap traces
+saudi_arabian: 18 lap traces
+miami: 19 lap traces
+emilia_romagna: 20 lap traces
+monaco: 20 lap traces
+spanish: 19 lap traces
+canadian: 20 lap traces
+austrian: 17 lap traces
+british: 18 lap traces
+belgian: 20 lap traces
+hungarian: 20 lap traces
+dutch: 20 lap traces
+italian: 19 lap traces
+azerbaijan: 19 lap traces
+singapore: 20 lap traces
+united_states: 20 lap traces
+mexico_city: 20 lap traces
+sao_paulo: 19 lap traces
+las_vegas: 18 lap traces
+qatar: 20 lap traces
+abu_dhabi: 20 lap traces
+published 1285 files (1285 written, 31527 KiB), 24 races, 463 lap traces
+validation: 9 pass, 2 warn, 0 fail
+  [pass] race coverage: 24/24 calendar races have curated results
+  [pass] season and race keys: every row's season, round and race_id match the calendar
+  [pass] duplicate keys: no duplicate keys in any dataset
+  [pass] driver and team dimensions: 21 drivers, 10 team names, 0 null keys, 0 malformed codes; races with unusual entry counts: none
+  [pass] lap times: 26689 laps, 352 without a time, 0 invalid, 22095 clean; races above 25% missing: none
+  [warn] tyre stint integrity: 0 non-contiguous stints; 19 stints with unknown compound (source tyre data missing, kept and flagged)
+  [pass] pit-stop plausibility: 726 stops (0 without a plausible pit-lane time, 29 with unknown tyre data); 0 driver-races above 6 stops; 94 pit-lane passes without a tyre change excluded
+  [pass] championship points per race: every race awards 101-102 Grand Prix points
+  [warn] sprint results: calendar does not record event formats; sprint points are not ingested, standings use Grand Prix points only
+  [pass] telemetry availability: driving-style metrics for 24/24 processed races
+  [pass] curated schemas: all datasets match their contracts
+season#2025 registered AVAILABLE (protected)
+```
+
+## 2026-10-12 08:44:14 UTC - deploy hosting
+
+```text
+api package artifacts/lambda/f1cap-apex-api-86038dddd2dd6040.zip
+worker package artifacts/lambda/f1cap-season-worker-10decb83a947114d.zip (75548621 bytes)
+operator token unchanged
+f1cap-hosting: Modify ApiFunctionUrl (AWS::Lambda::Url) replacement=Conditional
+f1cap-hosting: Modify ApiFunction (AWS::Lambda::Function) replacement=False
+f1cap-hosting: Modify WorkerFunction (AWS::Lambda::Function) replacement=False
+site url https://nuzvgktnt6tgecmgkm55n6cb3q0hgvjw.lambda-url.us-east-1.on.aws/
+```
+
+## 2026-10-12 08:44:44 UTC - season worker self-test
+
+```text
+{"duckdb": "1.5.6", "duckdb_query": 42, "fastf1": "3.8.3", "pandas": "2.3.3", "scipy": "1.18.1", "selftest": "ok", "tmp_free_mb": 513}
+result=PASS
+```
+
+## 2026-10-12 08:44:58 UTC - job submission via public endpoint
+
+```text
+POST /api/jobs season=2024 -> HTTP 202
+2024-20261012084446-a4db27 QUEUED races 0/? states={} errors=[]
+```

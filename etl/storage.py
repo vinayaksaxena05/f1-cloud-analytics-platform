@@ -30,7 +30,7 @@ class ObjectNotFound(Exception):
 class Storage(Protocol):
     def get(self, key: str) -> bytes: ...
     def sha256_of(self, key: str) -> str | None: ...
-    def put(self, key: str, data: bytes, content_type: str = "text/csv") -> bool: ...
+    def put(self, key: str, data: bytes, content_type: str = "text/csv", cache_control: str | None = None) -> bool: ...
     def list_keys(self, prefix: str) -> list[str]: ...
     def describe(self) -> str: ...
 
@@ -42,10 +42,12 @@ class LocalStorage:
         self.root = Path(root)
 
     def _path(self, key: str) -> Path:
-        path = (self.root / key).resolve()
-        if self.root.resolve() not in path.parents:
+        # Lexical check (no filesystem resolution): deterministic under concurrent
+        # writers, where resolving half-created directories can differ on Windows.
+        parts = key.replace("\\", "/").split("/")
+        if not key or key.startswith(("/", "\\")) or ":" in parts[0] or any(p in {"", ".", ".."} for p in parts):
             raise ValueError(f"key escapes storage root: {key!r}")
-        return path
+        return self.root / Path(*parts)
 
     def get(self, key: str) -> bytes:
         path = self._path(key)
@@ -57,7 +59,7 @@ class LocalStorage:
         path = self._path(key)
         return sha256_hex(path.read_bytes()) if path.is_file() else None
 
-    def put(self, key: str, data: bytes, content_type: str = "text/csv") -> bool:
+    def put(self, key: str, data: bytes, content_type: str = "text/csv", cache_control: str | None = None) -> bool:
         if self.sha256_of(key) == sha256_hex(data):
             return False
         path = self._path(key)
@@ -113,10 +115,11 @@ class S3Storage:
 
         return with_retry(_head, description=f"s3:HeadObject {key}")
 
-    def put(self, key: str, data: bytes, content_type: str = "text/csv") -> bool:
+    def put(self, key: str, data: bytes, content_type: str = "text/csv", cache_control: str | None = None) -> bool:
         digest = sha256_hex(data)
         if self.sha256_of(key) == digest:
             return False
+        extra = {"CacheControl": cache_control} if cache_control else {}
         with_retry(
             lambda: self.s3.put_object(
                 Bucket=self.bucket,
@@ -125,6 +128,7 @@ class S3Storage:
                 ContentType=content_type,
                 Metadata={SHA256_METADATA_KEY: digest},
                 ChecksumAlgorithm="SHA256",  # S3 verifies integrity in transit
+                **extra,
             ),
             description=f"s3:PutObject {key}",
         )

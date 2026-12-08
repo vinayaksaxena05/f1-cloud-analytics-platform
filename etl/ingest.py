@@ -65,18 +65,46 @@ def ingest_race(
     entry: RaceCalendarEntry,
     max_raw_bytes: int,
 ) -> IngestResult:
-    race_id = lake.slugify_race(entry.source_folder)
     folder = season_dir / entry.source_folder
-    result = IngestResult(race_id=race_id, status="uploaded")
+    contents: dict[str, bytes] = {}
+    missing: list[str] = []
+    for name in RAW_CONTRACTS:
+        path = folder / name
+        if path.is_file():
+            contents[name] = path.read_bytes()
+        else:
+            missing.append(f"{name}: not found in {folder}")
+    return publish_raw(storage, season, lake.slugify_race(entry.source_folder), entry.round, entry.event_date,
+                       contents, {"folder": entry.source_folder, "tool": "etl.ingest"}, max_raw_bytes, missing)
 
+
+def publish_raw(
+    storage: Storage,
+    season: int,
+    race_id: str,
+    round_number: int,
+    event_date: str,
+    files: dict[str, bytes],
+    source: dict,
+    max_raw_bytes: int,
+    known_errors: list[str] | None = None,
+) -> IngestResult:
+    """Validate raw race files in memory and publish them, manifest last.
+
+    Shared by the local ingest script and the cloud season worker, so both apply
+    the same contracts and the same idempotent, content-addressed writes.
+    ``source`` must be deterministic: it is part of the manifest bytes, and an
+    unchanged manifest is not rewritten (so it does not re-trigger the ETL).
+    """
+    result = IngestResult(race_id=race_id, status="uploaded", errors=list(known_errors or []))
     contents: dict[str, bytes] = {}
     files_meta: dict[str, dict] = {}
     for name, contract in RAW_CONTRACTS.items():
-        path = folder / name
-        if not path.is_file():
-            result.errors.append(f"{name}: not found in {folder}")
+        data = files.get(name)
+        if data is None:
+            if not known_errors:
+                result.errors.append(f"{name}: not provided")
             continue
-        data = path.read_bytes()
         report, _ = validate_raw_file(contract, data, max_raw_bytes)
         if not report.ok:
             result.errors.extend(f"{name}: {error}" for error in report.errors)
@@ -95,8 +123,8 @@ def ingest_race(
             result.uploaded.append(key)
 
     manifest = lake.Manifest(
-        season=season, race_id=race_id, round=entry.round, event_date=entry.event_date,
-        files=files_meta, source={"folder": entry.source_folder, "tool": "etl.ingest"},
+        season=season, race_id=race_id, round=round_number, event_date=event_date,
+        files=files_meta, source=source,
     )
     if storage.put(lake.manifest_key(season, race_id), manifest.to_json(), "application/json"):
         result.uploaded.append(lake.manifest_key(season, race_id))

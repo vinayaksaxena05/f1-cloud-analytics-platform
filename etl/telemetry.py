@@ -127,3 +127,96 @@ def build_driving_style(telemetry_dir: Path, ctx: RaceContext, known_drivers: se
     if tuple(rows[0]) != DRIVING_STYLE_SCHEMA:
         raise RuntimeError("driving_style builder is out of sync with its schema")
     return rows
+
+
+# --- Distance-aligned lap traces --------------------------------------------------
+# One lap is sliced from a driver's telemetry by the lap's session-time window
+# (LapStartTime .. Time in the raw laps.csv) and downsampled with a fixed stride.
+# Shared by the local APEX API, the 2025 publisher and the cloud season worker.
+TRACE_COLUMNS = ("distance_m", "time_s", "speed_kph", "throttle_pct", "brake", "gear", "rpm", "drs_open")
+
+_TRACE_SQL = """
+WITH lap AS (
+    SELECT CAST(LapStartTime AS INTERVAL) AS lap_start, CAST("Time" AS INTERVAL) AS lap_end
+    FROM read_csv($laps, all_varchar = true)
+    WHERE Driver = $driver AND TRY_CAST(LapNumber AS DOUBLE) = $lap
+),
+samples AS (
+    SELECT CAST(t.SessionTime AS INTERVAL) AS st, t.Distance, t.Speed, t.Throttle, t.Brake, t.nGear, t.RPM, t.DRS
+    FROM read_csv($telemetry, header = true,
+                  types = {'SessionTime': 'VARCHAR', 'Distance': 'DOUBLE', 'Speed': 'DOUBLE', 'Throttle': 'DOUBLE',
+                           'Brake': 'BOOLEAN', 'nGear': 'INTEGER', 'RPM': 'DOUBLE', 'DRS': 'INTEGER'}) AS t, lap
+    WHERE CAST(t.SessionTime AS INTERVAL) >= lap.lap_start AND CAST(t.SessionTime AS INTERVAL) < lap.lap_end
+),
+numbered AS (
+    SELECT *, ROW_NUMBER() OVER (ORDER BY st) - 1 AS i, COUNT(*) OVER () AS n,
+           MIN(Distance) OVER () AS d0, MIN(st) OVER () AS t0
+    FROM samples
+)
+SELECT ROUND(Distance - d0, 1) AS distance_m,
+       ROUND(EPOCH(st - t0), 3) AS time_s,
+       Speed AS speed_kph, Throttle AS throttle_pct, CASE WHEN Brake THEN 1 ELSE 0 END AS brake,
+       nGear AS gear, RPM AS rpm, CASE WHEN DRS IN (10, 12, 14) THEN 1 ELSE 0 END AS drs_open, n
+FROM numbered
+WHERE n <= $max_points OR i % CAST(CEIL(n / $max_points) AS BIGINT) = 0
+ORDER BY st
+"""
+
+_LAP_META_SQL = """
+SELECT LapTime, Compound, TyreLife FROM read_csv($laps, all_varchar = true)
+WHERE Driver = $driver AND TRY_CAST(LapNumber AS DOUBLE) = $lap
+"""
+
+# Representative laps: fastest timed lap that is not lap 1, not an in/out lap and not deleted.
+_FASTEST_SQL = """
+SELECT Driver AS driver, CAST(ARG_MIN(TRY_CAST(LapNumber AS DOUBLE), CAST(LapTime AS INTERVAL)) AS INTEGER) AS lap
+FROM read_csv($laps, all_varchar = true)
+WHERE COALESCE(LapTime, '') NOT IN ('', 'NaT', 'nan')
+  AND TRY_CAST(LapNumber AS DOUBLE) > 1
+  AND COALESCE(PitInTime, '') IN ('', 'NaT', 'nan') AND COALESCE(PitOutTime, '') IN ('', 'NaT', 'nan')
+  AND LOWER(COALESCE(Deleted, 'false')) <> 'true'
+GROUP BY Driver ORDER BY Driver
+"""
+
+
+def _connect_bounded() -> "duckdb.DuckDBPyConnection":
+    con = duckdb.connect(database=":memory:")
+    con.execute("SET memory_limit = '1GB'")
+    return con
+
+
+def fastest_laps(laps_csv: Path) -> dict[str, int]:
+    """Driver -> lap number of their fastest representative lap, from a raw laps.csv."""
+    con = _connect_bounded()
+    try:
+        rows = con.execute(_FASTEST_SQL, {"laps": Path(laps_csv).as_posix()}).fetchall()
+    finally:
+        con.close()
+    return {driver: int(lap) for driver, lap in rows if lap is not None}
+
+
+def lap_trace(laps_csv: Path, telemetry_csv: Path, race_id: str, driver: str, lap: int,
+              max_points: int) -> dict[str, Any] | None:
+    """Downsampled, distance-aligned trace for one lap, or None when the lap has no samples."""
+    from etl.parsing import parse_duration, parse_int, parse_string
+
+    params = {"laps": Path(laps_csv).as_posix(), "driver": driver, "lap": float(lap)}
+    con = _connect_bounded()
+    try:
+        rows = con.execute(_TRACE_SQL, {**params, "telemetry": Path(telemetry_csv).as_posix(),
+                                        "max_points": max_points}).fetchall()
+        meta = con.execute(_LAP_META_SQL, params).fetchone()
+    finally:
+        con.close()
+    if not rows:
+        return None
+    trace = {name: [row[i] for row in rows] for i, name in enumerate(TRACE_COLUMNS)}
+    return {
+        "race_id": race_id, "driver": driver, "lap": lap,
+        "lap_time_s": parse_duration(meta[0]) if meta else None,
+        "compound": parse_string(meta[1]) if meta else None,
+        "tyre_life": parse_int(meta[2]) if meta else None,
+        "samples_total": rows[0][-1], "samples_returned": len(rows),
+        "lap_distance_m": trace["distance_m"][-1], "max_speed_kph": max(trace["speed_kph"]),
+        "trace": trace,
+    }

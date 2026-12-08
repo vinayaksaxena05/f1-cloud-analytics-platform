@@ -79,7 +79,8 @@ if (-not $LocalOnly) {
         Write-ApexHeader 'Pipeline run status (DynamoDB)'
         $scan = Invoke-Aws dynamodb scan --region $region --table-name $config.resources.status_table --projection-expression 'dataset_id, #s, updated_at' --expression-attribute-names '{\"#s\":\"status\"}'
         if ($scan.Ok) {
-            $items = @($scan.Json.Items)
+            # The table also holds season-job items (job#, season#, lock#, quota#); count race runs only.
+            $items = @($scan.Json.Items | Where-Object { $_.dataset_id.S -match '^\d{4}/' })
             $byStatus = $items | Group-Object { $_.status.S }
             foreach ($g in $byStatus) {
                 $state = if ($g.Name -eq 'SUCCEEDED') { 'OK' } else { 'WARN' }

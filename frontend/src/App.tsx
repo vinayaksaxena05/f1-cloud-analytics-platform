@@ -1,32 +1,60 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useApi } from "./api/client";
 import type { Health } from "./api/types";
-import { IconDatasets, IconMoon, IconOverview, IconPipeline, IconRace, IconSun, IconTelemetry } from "./components/icons";
+import { isHosted } from "./api/hosted";
+import { IconDatasets, IconMoon, IconOverview, IconPipeline, IconRace, IconSeasons, IconSun, IconTelemetry } from "./components/icons";
+import { SeasonProvider, useSeason } from "./lib/season";
 import { useTheme } from "./lib/theme";
 import { DatasetExplorer } from "./pages/DatasetExplorer";
 import { Overview } from "./pages/Overview";
 import { PipelineOps } from "./pages/PipelineOps";
 import { RaceIntelligence } from "./pages/RaceIntelligence";
+import { Seasons } from "./pages/Seasons";
 import { TelemetryLab } from "./pages/TelemetryLab";
 
 const PAGES = [
-  { path: "/overview", label: "Overview", sub: "2025 season at a glance", icon: IconOverview, element: <Overview /> },
+  { path: "/overview", label: "Overview", sub: "Season at a glance", icon: IconOverview, element: <Overview /> },
   { path: "/telemetry", label: "Telemetry Lab", sub: "Lap-by-lap car data, distance-aligned", icon: IconTelemetry, element: <TelemetryLab /> },
   { path: "/races", label: "Race Intelligence", sub: "Results, pace, tyres, pit stops, weather", icon: IconRace, element: <RaceIntelligence /> },
   { path: "/pipeline", label: "Pipeline Operations", sub: "Live status of the AWS data pipeline", icon: IconPipeline, element: <PipelineOps /> },
   { path: "/datasets", label: "Dataset Explorer", sub: "Schemas, freshness and previews of the lake", icon: IconDatasets, element: <DatasetExplorer /> },
+  { path: "/seasons", label: "Seasons", sub: "Process additional seasons on AWS and compare them", icon: IconSeasons, element: <Seasons /> },
 ];
+const SEASON_SCOPED = new Set(["/overview", "/telemetry", "/races", "/datasets"]);
 
 function BackendPill({ health, error }: { health: Health | null; error: boolean }) {
   if (error) return <span className="badge bad"><span className="dot" />API offline</span>;
   if (!health) return <span className="badge"><span className="dot" />Connecting…</span>;
   if (health.mode === "demo") return <span className="badge warn"><span className="dot" />Local demo mode</span>;
+  if (health.mode === "hosted") return <span className="badge ok"><span className="dot" />AWS {health.aws.region} · hosted</span>;
   if (!health.aws.authenticated) return <span className="badge bad"><span className="dot" />AWS unavailable</span>;
   return <span className="badge ok"><span className="dot" />AWS {health.aws.region} · connected</span>;
 }
 
 export function App() {
+  return (
+    <SeasonProvider>
+      <Shell />
+    </SeasonProvider>
+  );
+}
+
+function SeasonSelect() {
+  const { season, setSeason, available } = useSeason();
+  const options = available.includes(season) ? available : [season, ...available];
+  return (
+    <label className="season-select">
+      <span className="eyebrow">Season</span>
+      <select className="select mono" aria-label="Season" value={season} onChange={(e) => setSeason(Number(e.target.value))}>
+        {options.map((s) => <option key={s} value={s}>{s}{available.includes(s) ? "" : " (no data)"}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function Shell() {
   const [theme, toggleTheme] = useTheme();
+  const { season, available, seasons } = useSeason();
   const health = useApi<Health>("/health");
   const location = useLocation();
   const page = PAGES.find((p) => location.pathname.startsWith(p.path)) ?? PAGES[0];
@@ -52,16 +80,17 @@ export function App() {
           <span className="eyebrow">Backend</span>
           <BackendPill health={health.data} error={!!health.error} />
           {health.data?.aws.account && <span className="faint mono">acct {health.data.aws.account}</span>}
-          <span className="faint">API v{health.data?.version ?? "—"} · <a href="/api/docs" target="_blank" rel="noreferrer">docs</a></span>
+          <span className="faint">API v{health.data?.version ?? "—"}{!isHosted() && <> · <a href="/api/docs" target="_blank" rel="noreferrer">docs</a></>}</span>
         </div>
       </aside>
       <div className="main">
         <header className="topbar">
           <div>
             <h1>{page.label}</h1>
-            <div className="sub">{page.sub}</div>
+            <div className="sub">{page.sub}{SEASON_SCOPED.has(page.path) ? ` · ${season}` : ""}</div>
           </div>
           <div className="spacer" />
+          {SEASON_SCOPED.has(page.path) && <SeasonSelect />}
           <BackendPill health={health.data} error={!!health.error} />
           <button className="btn icon" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
             title="Toggle theme">
@@ -79,6 +108,12 @@ export function App() {
             <div className="banner bad" role="alert">
               <strong>AWS backend unavailable:</strong> {health.data.aws.error.message}
               <span className="mono faint">({health.data.aws.error.code})</span>
+            </div>
+          )}
+          {SEASON_SCOPED.has(page.path) && seasons.data && !available.includes(season) && (
+            <div className="banner warn" role="note">
+              <strong>No published data for {season}.</strong> Process it from the <NavLink to="/seasons">Seasons</NavLink> page,
+              or pick an available season ({available.join(", ")}).
             </div>
           )}
           {health.error && (

@@ -40,6 +40,7 @@ const SOURCE_LABEL: Record<Meta["source"], string> = {
   "aws-ops": "AWS live",
   "local-telemetry": "Local telemetry",
   "local-demo": "Demo data",
+  "aws-telemetry": "AWS S3 telemetry",
 };
 
 /** Where a block's data came from, and whether it is verified production data. */
@@ -51,7 +52,8 @@ export function Provenance({ meta }: { meta: Meta | null | undefined }) {
   if (meta.stale) {
     return <span className="badge warn" title={meta.warning ?? ""}><span className="dot" />{SOURCE_LABEL[meta.source]} · stale</span>;
   }
-  const when = meta.synced_at ? ` · synced ${relative(meta.synced_at)}` : "";
+  const when = meta.published_at ? ` · published ${relative(meta.published_at)}`
+    : meta.synced_at ? ` · synced ${relative(meta.synced_at)}` : "";
   return (
     <span className="badge ok" title={`source: ${meta.source}; generated ${meta.generated_at}`}>
       <span className="dot" />{SOURCE_LABEL[meta.source]}{when}
@@ -75,6 +77,14 @@ const HINTS: Record<string, string> = {
   telemetry_unavailable: "Telemetry is a local-only dataset (5.7 GB). Point F1CAP_TELEMETRY_SOURCE at it.",
   aws_not_used_in_demo: "Live AWS operations are only available in cloud mode.",
   race_not_processed: "This race has no curated data yet.",
+  not_published: "Process the season from the Seasons page, or pick another season.",
+  operator_token_required: "Enter the operator token from .apex/operator-token.txt.",
+  operator_token_invalid: "The operator token is wrong; it is in .apex/operator-token.txt on the deploying machine.",
+  job_active: "Only one season job runs at a time. Monitor it on the Seasons page.",
+  daily_quota_exceeded: "The daily job limit protects the account from runaway compute. Try again tomorrow (UTC).",
+  season_protected: "2025 is the verified baseline and is never reprocessed from the UI.",
+  season_available: "Tick 'reprocess' to run an already-available season again.",
+  jobs_disabled: "No operator token is configured on the deployment (scripts/deploy_hosting.py).",
 };
 
 export function ErrorState({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
@@ -104,11 +114,14 @@ export function Async<T>(props: {
   return <>{props.children(data)}</>;
 }
 
+const OK = new Set(["SUCCEEDED", "OK", "AVAILABLE"]);
+const BAD = new Set(["FAILED", "REJECTED", "ALARM"]);
+const INFO = new Set(["IN_PROGRESS", "RUNNING", "QUEUED"]);
+const NEUTRAL = new Set(["NOT PROCESSED", "NOT_PROCESSED", "SKIPPED", "PENDING"]);
+
 export function StatusBadge({ status }: { status: string }) {
-  const tone = status === "SUCCEEDED" || status === "OK" ? "ok"
-    : status === "FAILED" || status === "REJECTED" || status === "ALARM" ? "bad"
-    : status === "IN_PROGRESS" ? "info" : "warn";
-  return <span className={`badge ${tone}`}><span className="dot" />{status.replace("_", " ")}</span>;
+  const tone = OK.has(status) ? "ok" : BAD.has(status) ? "bad" : INFO.has(status) ? "info" : NEUTRAL.has(status) ? "" : "warn";
+  return <span className={`badge ${tone}`}><span className="dot" />{status.replace(/_/g, " ")}</span>;
 }
 
 export function Field(props: { label: string; children: ReactNode; htmlFor?: string }) {

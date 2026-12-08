@@ -167,3 +167,23 @@ DRIVING_STYLE_SCHEMA: tuple[str, ...] = RACE_KEY + (
     "driver", "samples", "max_speed_kph", "avg_speed_kph", "full_throttle_ratio",
     "braking_ratio", "coasting_ratio", "drs_open_ratio", "avg_rpm", "gear_changes_per_km",
 )
+
+# Sprint and qualifying classifications, extracted by the cloud season worker
+# (results only; lap-level data exists for the Grand Prix session alone).
+# ``session`` is 'S' (sprint) or 'Q' (qualifying). Q1-Q3 are seconds.
+SESSION_RESULTS_SCHEMA: tuple[str, ...] = RACE_KEY + (
+    "session", "driver", "driver_number", "full_name", "team", "position", "grid_position", "status",
+    "points", "laps_completed", "q1_s", "q2_s", "q3_s",
+)
+SESSION_RESULTS_GRAIN: tuple[str, ...] = RACE_KEY + ("session", "driver")
+SESSION_CODES = frozenset({"S", "Q"})
+
+# Season calendar written by the worker's plan step (processed/<season>/_calendar.csv).
+# The first five columns match sample_data/<season>/races.csv.
+CALENDAR_COLUMNS: tuple[str, ...] = (
+    "RoundNumber", "Race", "Country", "Location", "EventDate", "EventName", "EventFormat",
+)
+
+# Datasets the season worker may publish directly to the curated zone. Everything
+# else in curated/ is owned by the race ETL Lambda (and its IAM role).
+WORKER_CURATED_DATASETS = ("driving_style", "session_results", "telemetry_laps")

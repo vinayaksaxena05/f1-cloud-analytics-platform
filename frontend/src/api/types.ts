@@ -1,12 +1,14 @@
 // Types mirroring app/apex_api (see /api/docs for the OpenAPI schema).
 
-export type Source = "aws-s3" | "aws-dynamodb" | "aws-ops" | "local-telemetry" | "local-demo";
+export type Source = "aws-s3" | "aws-dynamodb" | "aws-ops" | "local-telemetry" | "local-demo" | "aws-telemetry";
+export type Mode = "cloud" | "demo" | "hosted";
 
 export interface Meta {
   source: Source;
   verified: boolean;
-  mode: "cloud" | "demo";
+  mode: Mode;
   generated_at: string;
+  published_at?: string | null;
   synced_at?: string | null;
   cache_age_s?: number | null;
   stale?: boolean;
@@ -24,7 +26,7 @@ export interface Envelope<T> {
 export interface Health {
   status: string;
   version: string;
-  mode: "cloud" | "demo";
+  mode: Mode;
   data_source: Source;
   aws: {
     mode: string;
@@ -35,6 +37,7 @@ export interface Health {
     mirror?: { objects: number; synced_at: string | null; refresh_error: string | null };
   };
   telemetry: { available: boolean; source: string | null };
+  jobs?: { enabled: boolean; worker_concurrency: number };
 }
 
 export interface SeasonSummary {
@@ -57,7 +60,15 @@ export interface DriverStanding {
   wins: number; podiums: number; races: number;
 }
 export interface TeamStanding { standing: number; team: string; points: number; wins: number; avg_finish_position: number }
-export interface Standings { drivers: DriverStanding[]; teams: TeamStanding[]; points_basis: string }
+export interface SprintCoverage {
+  sprint_events: number; sprint_results_ingested: number; missing: string[]; complete: boolean; format_known: boolean;
+}
+export interface SprintStanding { standing: number; driver: string; team: string; gp_points: number; sprint_points: number; points: number }
+export interface SprintTeamStanding { standing: number; team: string; gp_points: number; sprint_points: number; points: number }
+export interface Standings {
+  drivers: DriverStanding[]; teams: TeamStanding[]; points_basis: string; sprint_coverage?: SprintCoverage;
+  drivers_with_sprints?: SprintStanding[]; teams_with_sprints?: SprintTeamStanding[]; points_basis_with_sprints?: string;
+}
 
 export interface ProgressionRow {
   driver: string; round: number; race_id: string; points: number; cumulative_points: number; standing: number;
@@ -70,7 +81,7 @@ export interface SeasonPace {
 
 export interface Race {
   race_id: string; round: number; name: string; country: string; location: string; event_date: string;
-  processed: boolean; winner: string | null; winner_team: string | null; pole: string | null;
+  event_format?: string; processed: boolean; winner: string | null; winner_team: string | null; pole: string | null;
   rainfall: boolean | null; laps: number | null;
 }
 
@@ -101,7 +112,8 @@ export interface Lap {
   position: number | null; is_clean_lap: boolean; exclusion_reason: string | null;
 }
 
-export interface TelemetryDriver { driver: string; team: string | null }
+/** `laps` is present in hosted mode: the laps whose traces are published (fastest lap per driver). */
+export interface TelemetryDriver { driver: string; team: string | null; laps?: number[] }
 export interface LapTrace {
   race_id: string; driver: string; lap: number; lap_time_s: number | null; compound: string | null;
   tyre_life: number | null; samples_total: number; samples_returned: number; lap_distance_m: number;
@@ -141,6 +153,49 @@ export interface Operations {
   dlq: { queue_name: string; visible: number; in_flight: number; retention_days: number };
   alarms: Alarm[];
   alerts: { topic: string; subscriptions: number; pending_confirmation: number };
+  worker?: WorkerOps;
+}
+export interface QueueDepth { queue_name: string; visible: number; in_flight: number; retention_days: number }
+export interface WorkerOps {
+  function_name: string; runtime: string; memory_mb: number; timeout_s: number; state: string; last_modified: string;
+  code_size_bytes: number; in_vpc: boolean; max_concurrency: number | null;
+  metrics: { window_hours: number; invocations: number; errors: number; throttles: number; avg_duration_ms: number | null };
+  queue: QueueDepth; dlq: QueueDepth;
+}
+
+// ------------------------------------------------------------------ seasons and jobs
+export type SeasonStatus = "NOT_PROCESSED" | "QUEUED" | "RUNNING" | "AVAILABLE" | "PARTIAL" | "FAILED";
+export interface ValidationSummary { passed: number; warnings: number; failures: number }
+export interface SeasonEntry {
+  season: number; status: SeasonStatus; data_status: SeasonStatus; protected: boolean; published: boolean;
+  races_available: number | null; races_expected: number | null; active_job_id: string | null;
+  last_job_id: string | null; last_job_status: string | null; last_requested_at: string | null;
+  last_started_at: string | null; last_completed_at: string | null; validation_summary: ValidationSummary | null;
+  error_summary: string[]; retry_count: number; pipeline_version: string | null; note?: string | null;
+}
+export interface SeasonsPayload {
+  seasons: SeasonEntry[];
+  policy: {
+    min_season: number; max_season: number; protected: number[]; max_jobs_per_day: number; max_job_runtime_s: number;
+    worker_concurrency: number; jobs_enabled: boolean;
+    estimate: { races_per_season: string; seconds_per_race: number; basis: string };
+  };
+  active_job: { job_id: string; season: number } | null;
+  recovered?: string[];
+}
+export interface JobRace {
+  race_id: string; round: number; name: string; event_format?: string | null; status: string;
+  started_at?: string; finished_at?: string; error?: string; etl_status?: string; sessions?: string[];
+  telemetry?: { driving_style_drivers: number; lap_traces: number }; warnings?: string[]; duration_s?: number; note?: string;
+}
+export interface ValidationCheck { name: string; status: "pass" | "warn" | "fail"; detail: string }
+export interface Job {
+  job_id: string; season: number; status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "PARTIAL" | "FAILED";
+  requested_at: string; started_at: string | null; completed_at: string | null; heartbeat_at: string | null;
+  pipeline_version: string; reprocess: boolean; include_telemetry: boolean; retry_of: string | null;
+  races_expected: number | null; races_succeeded: number; races_failed: number; race_states: Record<string, number>;
+  races: JobRace[]; validation: (ValidationSummary & { ok: boolean; checks: ValidationCheck[] }) | null;
+  errors: string[]; dataset_locations: Record<string, string> | null; published: boolean; finalizing: boolean;
 }
 
 export interface Column { name: string; type: string }

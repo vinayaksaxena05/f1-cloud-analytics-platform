@@ -162,6 +162,31 @@ Results: 21 API tests, 15 script tests, 17 frontend tests and a live run/check/s
 
 ![APEX Overview](images/apex-overview.png)
 
+## 9b. Hosted APEX and multi-season processing (2026-10-12)
+
+**Live:** <https://nuzvgktnt6tgecmgkm55n6cb3q0hgvjw.lambda-url.us-east-1.on.aws/>. This is the full 2025 season, served entirely from AWS, with no local server.
+
+| Work-order item | Status |
+|---|---|
+| APEX hosted on AWS, no laptop dependency | **LIVE**: private S3 site bucket served through a public HTTPS Lambda function URL (interim edge mode), with security headers, gzip and immutable asset caching |
+| CloudFront + OAC (target design) | **IMPLEMENTED + TESTED; BLOCKED live**: the account needs AWS Support verification for CloudFront. Switching is one config value and one deploy. |
+| Hosted API (seasons, jobs, pipeline status, operations) | **LIVE** |
+| 2025 analytics available | **LIVE**: 1,285 published files, 463 fastest-lap traces from the local telemetry, validation 9 pass / 2 warn / 0 fail, numbers identical to the verified baseline |
+| Season processing (Lambda worker, SQS, job registry, validation, publishing) | **IMPLEMENTED + TESTED** on real 2024 data; **deployed but disabled**; no live job yet, postponed by the user |
+| EC2 worker | **EVALUATED, NOT DEPLOYED**: Lambda fits the measured workload inside the always-free tier; costed EC2 design in [ec2-worker.md](ec2-worker.md) |
+| Cost | ₹0 out of pocket; no paid service; small credit-funded S3 usage ([cost-report.md](cost-report.md) section 7) |
+| Tests | 228 backend + 39 frontend passing; all earlier regression tests unchanged |
+
+Documents:
+
+* [hosting-architecture.md](hosting-architecture.md)
+* [multi-season-processing.md](multi-season-processing.md)
+* [ec2-worker.md](ec2-worker.md)
+* [validation-report.md](validation-report.md)
+* [disaster-recovery.md](disaster-recovery.md)
+* [security.md](security.md) section 7
+* [evidence-log.md](evidence-log.md)
+
 ## 10. How to reproduce
 
 Follow [aws-provisioning-guide.md](aws-provisioning-guide.md):

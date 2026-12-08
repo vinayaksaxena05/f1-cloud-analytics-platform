@@ -30,23 +30,16 @@ from app.apex_api.mirror import S3Mirror  # noqa: E402
 from app.apex_api.models import (  # noqa: E402
     DatasetInfo, Envelope, ErrorBody, LapTrace, Meta, RaceListItem, RunStatus, SeasonSummary,
 )
+from app.apex_api.service import DATASET_DOCS, RACE_QUERIES, AnalyticsService  # noqa: E402
 from app.apex_api.settings import Settings, load_settings  # noqa: E402
 from app.apex_api.telemetry import TelemetryService  # noqa: E402
-from etl.schemas import CURATED_GRAIN, CURATED_SCHEMAS  # noqa: E402
+from etl.schemas import CURATED_GRAIN, SESSION_RESULTS_GRAIN  # noqa: E402
 
 logger = logging.getLogger("apex.api")
 
-DATASET_DOCS = {
-    "race_results": ("Official classification per driver: grid, finish, status, points.", "Lambda ETL"),
-    "driver_race_pace": ("Clean-lap pace and consistency per driver per race.", "Lambda ETL"),
-    "tyre_stints": ("Tyre sets per driver: compound, laps, average clean lap, degradation slope.", "Lambda ETL"),
-    "pit_stops": ("Pit stops (tyre changes) with pit-lane time; pit-lane passes excluded.", "Lambda ETL"),
-    "race_conditions": ("Weather summary per race.", "Lambda ETL"),
-    "driving_style": ("Telemetry-derived driving-style ratios per driver per race.", "local DuckDB telemetry job"),
-    "laps": ("Every lap, typed, with clean-lap classification and exclusion reason.", "Lambda ETL"),
-}
 DATASET_GRAIN = {**{k: list(v) for k, v in CURATED_GRAIN.items()},
                  "driving_style": ["season", "round", "race_id", "driver"],
+                 "session_results": list(SESSION_RESULTS_GRAIN),
                  "laps": ["season", "round", "race_id", "driver", "lap_number"]}
 
 
@@ -69,8 +62,13 @@ class State:
         self.refresh_error: ApiError | None = None
         self._built_for: str | None = None  # mirror sync the in-memory tables were built from
         self._lock = threading.Lock()
+        self.service = AnalyticsService(self.q, self.calendar, settings.season, settings.lake_root)
         if settings.mode == "cloud":
             self._init_aws()
+
+    def q(self, sql: str, params: list | None = None) -> list[dict[str, Any]]:
+        self.ensure_data()
+        return self.queries.query(sql, params)
 
     def _init_aws(self) -> None:
         from etl.aws import client, enable_sdk_retries
@@ -130,10 +128,7 @@ class State:
         return meta
 
     def race(self, race_id: str) -> RaceInfo:
-        race = self.calendar.get(race_id)
-        if race is None:
-            raise ApiError(404, "race_not_found", f"Unknown race '{race_id}'. See /api/races.")
-        return race
+        return self.service.race(race_id)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -165,13 +160,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=500, content={"error": "request_failed", "code": "internal_error",
                                                      "message": mask(type(exc).__name__)})
 
-    def q(sql: str, params: list | None = None) -> list[dict[str, Any]]:
-        state.ensure_data()
-        return state.queries.query(sql, params)
+    svc = state.service
 
     def check_season(value: int) -> None:
         if value != season:
-            raise ApiError(404, "season_not_available", f"Only season {season} is processed.")
+            raise ApiError(404, "season_not_available",
+                           f"The local API serves season {season} only; other seasons are served by hosted APEX.")
 
     def page(rows: list, limit: int, offset: int) -> tuple[list, dict[str, int]]:
         return rows[offset:offset + limit], {"total": len(rows), "limit": limit, "offset": offset}
@@ -193,6 +187,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "telemetry": {"available": state.telemetry.available(),
                               "source": "local disk (read-only)" if state.telemetry.available() else None}}
 
+    @app.get("/api/seasons", tags=["system"], summary="Seasons served by this local API (processing is hosted-only)")
+    def seasons() -> dict[str, Any]:
+        entry = {"season": season, "status": "AVAILABLE", "data_status": "AVAILABLE", "protected": True,
+                 "published": False, "races_available": None, "races_expected": len(state.calendar),
+                 "active_job_id": None, "last_job_id": None, "last_job_status": None, "last_requested_at": None,
+                 "last_started_at": None, "last_completed_at": None, "validation_summary": None,
+                 "error_summary": [], "retry_count": 0, "pipeline_version": None,
+                 "note": "local API: one season; other seasons are processed and served by hosted APEX"}
+        return {"data": {"seasons": [entry], "active_job": None, "policy": {
+            "min_season": season, "max_season": season, "protected": [season], "max_jobs_per_day": 0,
+            "max_job_runtime_s": 0, "worker_concurrency": 0, "jobs_enabled": False,
+            "estimate": {"races_per_season": "-", "seconds_per_race": 0, "basis": "processing is hosted-only"}}},
+                "meta": state.meta(source="aws-s3" if settings.mode == "cloud" else "local-demo")}
+
     @app.post("/api/refresh", tags=["system"], summary="Force a refresh of the local S3 mirror")
     def refresh() -> dict[str, Any]:
         state.ensure_data(force=True)
@@ -203,126 +211,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/season/{season_id}/summary", response_model=Envelope[SeasonSummary], tags=["season"])
     def season_summary(season_id: int) -> dict[str, Any]:
         check_season(season_id)
-        counts = q("SELECT COUNT(DISTINCT race_id) AS races, COUNT(DISTINCT driver) AS drivers, "
-                   "COUNT(DISTINCT team) AS teams FROM race_results")[0]
-        laps = q("SELECT COUNT(*) AS laps, COUNT(*) FILTER (WHERE is_clean_lap) AS clean FROM laps")[0]
-        stops = q("SELECT COUNT(*) AS n FROM pit_stops")[0]["n"]
-        leader = q("SELECT driver, full_name, latest_team AS team, points, wins FROM vw_driver_standings "
-                   "ORDER BY standing, driver LIMIT 1")
-        team = q("SELECT team, points, wins FROM vw_team_standings ORDER BY standing LIMIT 1")
-        latest = q("SELECT race_id, round, driver AS winner, team FROM race_results WHERE finish_position = 1 "
-                   "ORDER BY round DESC LIMIT 1")
-        markers = sorted((settings.lake_root / "processed" / str(season)).glob("*/_SUCCESS.json"))
-        last = max((json.loads(p.read_text(encoding="utf-8")).get("completed_at", "") for p in markers), default=None)
-        if latest:
-            latest[0]["name"] = state.race(latest[0]["race_id"]).name
-        summary = {"season": season, "races_in_calendar": len(state.calendar), "races_processed": counts["races"],
-                   "drivers": counts["drivers"], "teams": counts["teams"], "laps": laps["laps"],
-                   "clean_laps": laps["clean"], "pit_stops": stops, "leader": leader[0] if leader else None,
-                   "constructor_leader": team[0] if team else None, "latest_race": latest[0] if latest else None,
-                   "last_processed_at": last or None}
-        return {"data": summary, "meta": state.meta()}
+        return {"data": svc.summary(), "meta": state.meta()}
 
     @app.get("/api/season/{season_id}/standings", tags=["season"], summary="Driver and constructor standings")
     def standings(season_id: int) -> dict[str, Any]:
         check_season(season_id)
-        drivers = q("SELECT standing, driver, full_name, latest_team AS team, points, wins, podiums, races "
-                    "FROM vw_driver_standings ORDER BY standing, driver")
-        teams = q("SELECT standing, team, points, wins, avg_finish_position FROM vw_team_standings ORDER BY standing")
-        return {"data": {"drivers": drivers, "teams": teams, "points_basis": "Grand Prix points (no sprints)"},
-                "meta": state.meta()}
+        return {"data": svc.standings(), "meta": state.meta()}
 
     @app.get("/api/season/{season_id}/progression", tags=["season"], summary="Cumulative points by round")
     def progression(season_id: int, top: int = Query(5, ge=1, le=25)) -> dict[str, Any]:
         check_season(season_id)
-        rows = q("""
-            SELECT p.driver, p.round, p.race_id, p.points, p.cumulative_points, p.standing
-            FROM vw_championship_progression AS p
-            WHERE p.driver IN (SELECT driver FROM vw_driver_standings ORDER BY standing, driver LIMIT ?)
-            ORDER BY p.round, p.driver""", [top])
+        rows = svc.progression(top)
         return {"data": rows, "meta": state.meta(total=len(rows))}
 
     @app.get("/api/season/{season_id}/pace", tags=["season"], summary="Season pace & consistency per driver")
     def season_pace(season_id: int, min_races: int = Query(5, ge=1, le=24)) -> dict[str, Any]:
         check_season(season_id)
-        rows = q("SELECT driver, latest_team AS team, races_with_pace, clean_laps, avg_relative_pace, "
-                 "median_gap_to_best_s, avg_consistency_cv FROM vw_driver_season_pace "
-                 "WHERE races_with_pace >= ? ORDER BY avg_relative_pace", [min_races])
+        rows = svc.season_pace(min_races)
         return {"data": rows, "meta": state.meta(total=len(rows))}
 
     @app.get("/api/season/{season_id}/tyres", tags=["season"], summary="Degradation by compound + team pit lane")
     def season_tyres(season_id: int) -> dict[str, Any]:
         check_season(season_id)
-        return {"data": {
-            "compounds": q("SELECT * FROM vw_tyre_degradation_by_compound ORDER BY compound"),
-            "pit_lane": q("SELECT team, timed_stops, median_pit_lane_time_s, fastest_pit_lane_time_s "
-                          "FROM vw_team_pit_lane_times ORDER BY median_pit_lane_time_s"),
-            "note": "Degradation slope includes fuel burn-off; compare compounds relative to each other."},
-            "meta": state.meta()}
+        return {"data": svc.tyres(), "meta": state.meta()}
 
     @app.get("/api/season/{season_id}/driving-style", tags=["season"], summary="Telemetry-derived style per driver")
     def season_style(season_id: int) -> dict[str, Any]:
         check_season(season_id)
-        rows = q("""SELECT driver, COUNT(*) AS races, AVG(full_throttle_ratio) AS full_throttle_ratio,
-                           AVG(braking_ratio) AS braking_ratio, AVG(coasting_ratio) AS coasting_ratio,
-                           AVG(drs_open_ratio) AS drs_open_ratio, AVG(gear_changes_per_km) AS gear_changes_per_km,
-                           MAX(max_speed_kph) AS top_speed_kph
-                    FROM driving_style GROUP BY driver ORDER BY driver""")
+        rows = svc.driving_style()
         return {"data": rows, "meta": state.meta(total=len(rows))}
 
     # ------------------------------------------------------------------ races
     @app.get("/api/races", response_model=Envelope[list[RaceListItem]], tags=["races"])
     def races() -> dict[str, Any]:
-        winners = {r["race_id"]: r for r in q(
-            "SELECT race_id, driver, team, laps_completed FROM race_results WHERE finish_position = 1")}
-        poles = {r["race_id"]: r["driver"] for r in q("SELECT race_id, driver FROM race_results WHERE grid_position = 1")}
-        rain = {r["race_id"]: r["rainfall_observed"] for r in q("SELECT race_id, rainfall_observed FROM race_conditions")}
-        items = []
-        for race in sorted(state.calendar.values(), key=lambda r: r.round):
-            winner = winners.get(race.race_id)
-            items.append({**race.__dict__, "processed": race.race_id in winners or race.race_id in rain,
-                          "winner": winner["driver"] if winner else None,
-                          "winner_team": winner["team"] if winner else None,
-                          "pole": poles.get(race.race_id), "rainfall": rain.get(race.race_id),
-                          "laps": winner["laps_completed"] if winner else None})
+        items = svc.races()
         return {"data": items, "meta": state.meta(total=len(items))}
-
-    race_queries = {
-        "results": ("SELECT * EXCLUDE (season) FROM race_results WHERE race_id = ? "
-                    "ORDER BY finish_position NULLS LAST, driver"),
-        "pace": "SELECT * EXCLUDE (season) FROM driver_race_pace WHERE race_id = ? ORDER BY median_lap_s",
-        "stints": "SELECT * EXCLUDE (season) FROM tyre_stints WHERE race_id = ? ORDER BY driver, stint",
-        "pit-stops": "SELECT * EXCLUDE (season) FROM pit_stops WHERE race_id = ? ORDER BY in_lap, driver",
-        "weather": "SELECT * EXCLUDE (season) FROM race_conditions WHERE race_id = ?",
-        "driving-style": "SELECT * EXCLUDE (season) FROM driving_style WHERE race_id = ? ORDER BY driver",
-    }
 
     def make_race_route(kind: str, sql: str) -> None:
         @app.get(f"/api/races/{{race_id}}/{kind}", tags=["races"], name=f"race_{kind.replace('-', '_')}",
                  summary=f"Per-race {kind.replace('-', ' ')}")
         def route(race_id: str) -> dict[str, Any]:
-            race = state.race(race_id)
-            rows = q(sql, [race.race_id])
-            if not rows:
-                raise ApiError(404, "race_not_processed", f"No {kind} data for {race.race_id} in the curated zone.")
+            rows = svc.race_dataset(race_id, kind)
             return {"data": rows, "meta": state.meta(total=len(rows))}
 
-    for kind, sql in race_queries.items():
+    for kind, sql in RACE_QUERIES.items():
         make_race_route(kind, sql)
 
     @app.get("/api/races/{race_id}/laps", tags=["races"], summary="Lap-by-lap times (processed zone)")
     def race_laps(race_id: str, driver: str | None = Query(None, pattern="^[A-Z]{3}$"),
                   limit: int = Query(200, ge=1, le=2000), offset: int = Query(0, ge=0)) -> dict[str, Any]:
-        race = state.race(race_id)
-        sql = ("SELECT driver, team, lap_number, lap_time_s, sector1_s, sector2_s, sector3_s, tyre_stint, compound, "
-               "tyre_life, position, is_clean_lap, exclusion_reason FROM laps WHERE race_id = ?")
-        params: list[Any] = [race.race_id]
-        if driver:
-            sql += " AND driver = ?"
-            params.append(driver)
-        rows = q(sql + " ORDER BY driver, lap_number", params)
-        if not rows:
-            raise ApiError(404, "laps_not_found", f"No laps for {race.race_id}{' / ' + driver if driver else ''}.")
+        rows = svc.race_laps(race_id, driver)
         data, info = page(rows, limit, offset)
         return {"data": data, "meta": state.meta(**info)}
 
@@ -331,8 +269,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def telemetry_drivers(race_id: str) -> dict[str, Any]:
         race = state.race(race_id)
         drivers = state.telemetry.drivers(race)
-        teams = {r["driver"]: r["team"] for r in q("SELECT driver, team FROM race_results WHERE race_id = ?",
-                                                    [race.race_id])}
+        teams = svc.teams(race.race_id)
         data = [{"driver": d, "team": teams.get(d)} for d in drivers]
         return {"data": data, "meta": state.meta(source="local-telemetry", total=len(data))}
 
@@ -415,27 +352,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         f"SUCCEEDED" + (f"; not succeeded: {failed}" if failed else ""))
         except ApiError as error:
             run_note = f"status unavailable ({error.code})"
-        result = []
-        for name in [*CURATED_SCHEMAS, "driving_style", "laps"]:
-            description, producer = DATASET_DOCS[name]
-            if search and search.lower() not in f"{name} {description}".lower():
-                continue
-            files = dataset_files(name)
-            view = name
-            rows = state.queries.scalar(f"SELECT COUNT(*) FROM {view}") if files else 0
-            partitions = sorted({k.split("race_id=")[-1].split("/")[0] if "race_id=" in k else k.split("/")[2]
-                                 for k, _ in files})
-            result.append({
-                "name": name, "zone": "processed" if name == "laps" else "curated",
-                "description": description, "grain": DATASET_GRAIN[name],
-                "columns": state.queries.dataset_columns(name), "partitions": partitions,
-                "objects": len(files), "bytes": sum(v["size"] for _, v in files), "rows": rows,
-                "last_modified": max((v["last_modified"] for _, v in files), default=None),
-                "produced_by": producer,
-                "validation": ("schema + grain validated before publish by the local telemetry job"
-                               if name == "driving_style" else
-                               f"schema + grain validated before publish; {run_note}"),
-            })
+        result = svc.dataset_catalog(dataset_files, state.queries.dataset_columns, DATASET_GRAIN, run_note, search)
         return {"data": result, "meta": state.meta(total=len(result))}
 
     @app.get("/api/datasets/{name}/preview", tags=["datasets"], summary="Paginated rows of one dataset")
@@ -444,17 +361,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)) -> dict[str, Any]:
         if name not in DATASET_DOCS:
             raise ApiError(404, "dataset_not_found", f"Unknown dataset '{name}'.")
-        where, params = [], []
-        if race_id:
-            where.append("race_id = ?")
-            params.append(race_id)
-        if driver:
-            where.append("driver = ?")
-            params.append(driver)
-        clause = f" WHERE {' AND '.join(where)}" if where else ""
-        total = q(f"SELECT COUNT(*) AS n FROM {name}{clause}", params)[0]["n"]  # name is allow-listed above
-        order = ", ".join(DATASET_GRAIN[name])
-        rows = q(f"SELECT * FROM {name}{clause} ORDER BY {order} LIMIT ? OFFSET ?", [*params, limit, offset])
+        state.ensure_data()
+        rows, total = svc.dataset_preview(name, DATASET_GRAIN[name], race_id, driver, limit, offset)
         return {"data": {"columns": state.queries.dataset_columns(name), "rows": rows},
                 "meta": state.meta(total=total, limit=limit, offset=offset)}
 

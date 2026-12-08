@@ -6,6 +6,7 @@ import { ChartTooltip, axisProps } from "../charts/ChartTooltip";
 import { Card, Empty, ErrorState, Field, Loading, Provenance } from "../components/ui";
 import { lapTime, num, pct, signed } from "../lib/format";
 import { lapStats, mergeChannel, timeDelta } from "../lib/telemetry";
+import { useSeason, withSeason } from "../lib/season";
 import { SERIES, compoundColor, compoundLetter } from "../lib/theme";
 
 const COLOR_A = SERIES[0];
@@ -14,19 +15,21 @@ const COLOR_B = SERIES[1];
 interface Selection { driver: string; lap: number | null }
 
 export function TelemetryLab() {
-  const races = useApi<Envelope<Race[]>>("/races");
+  const { season } = useSeason();
+  const races = useApi<Envelope<Race[]>>(withSeason("/races", season));
   const processed = (races.data?.data ?? []).filter((r) => r.processed);
   const [raceId, setRaceId] = useState<string>("");
+  useEffect(() => { setRaceId(""); setA({ driver: "", lap: null }); setB({ driver: "", lap: null }); }, [season]);
   useEffect(() => {
     if (!raceId && processed.length) setRaceId(processed.find((r) => r.race_id === "monaco")?.race_id ?? processed[0].race_id);
   }, [processed, raceId]);
 
-  const drivers = useApi<Envelope<TelemetryDriver[]>>(raceId ? `/telemetry/${raceId}/drivers` : null);
   const [a, setA] = useState<Selection>({ driver: "", lap: null });
   const [b, setB] = useState<Selection>({ driver: "", lap: null });
+  const drivers = useApi<Envelope<TelemetryDriver[]>>(raceId ? withSeason(`/telemetry/${raceId}/drivers`, season) : null);
 
   // Default comparison: race winner vs runner-up (fall back to first two drivers with telemetry).
-  const results = useApi<Envelope<{ driver: string; finish_position: number | null }[]>>(raceId ? `/races/${raceId}/results` : null);
+  const results = useApi<Envelope<{ driver: string; finish_position: number | null }[]>>(raceId ? withSeason(`/races/${raceId}/results`, season) : null);
   useEffect(() => {
     const available = drivers.data?.data.map((d) => d.driver) ?? [];
     if (!available.length) return;
@@ -36,20 +39,24 @@ export function TelemetryLab() {
     setB({ driver: pick[1] ?? "", lap: null });
   }, [drivers.data, results.data]);
 
-  const lapsA = useApi<Envelope<Lap[]>>(raceId && a.driver ? `/races/${raceId}/laps?driver=${a.driver}&limit=200` : null);
-  const lapsB = useApi<Envelope<Lap[]>>(raceId && b.driver ? `/races/${raceId}/laps?driver=${b.driver}&limit=200` : null);
-  useEffect(() => { if (lapsA.data && a.lap === null) setA((s) => ({ ...s, lap: fastestClean(lapsA.data!.data) })); }, [lapsA.data, a.lap]);
-  useEffect(() => { if (lapsB.data && b.lap === null) setB((s) => ({ ...s, lap: fastestClean(lapsB.data!.data) })); }, [lapsB.data, b.lap]);
+  const lapsA = useApi<Envelope<Lap[]>>(raceId && a.driver ? `/races/${raceId}/laps?driver=${a.driver}&limit=200&season=${season}` : null);
+  const lapsB = useApi<Envelope<Lap[]>>(raceId && b.driver ? `/races/${raceId}/laps?driver=${b.driver}&limit=200&season=${season}` : null);
+  // Hosted mode publishes a bounded set of traces per driver; default to (and only offer) those laps.
+  const publishedLaps = (driver: string) => drivers.data?.data.find((d) => d.driver === driver)?.laps;
+  useEffect(() => { if (lapsA.data && a.lap === null) setA((s) => ({ ...s, lap: publishedLaps(s.driver)?.[0] ?? fastestClean(lapsA.data!.data) })); }, [lapsA.data, a.lap]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (lapsB.data && b.lap === null) setB((s) => ({ ...s, lap: publishedLaps(s.driver)?.[0] ?? fastestClean(lapsB.data!.data) })); }, [lapsB.data, b.lap]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const traceA = useApi<Envelope<LapTrace>>(raceId && a.driver && a.lap ? `/telemetry/${raceId}/${a.driver}/laps/${a.lap}?max_points=900` : null);
-  const traceB = useApi<Envelope<LapTrace>>(raceId && b.driver && b.lap ? `/telemetry/${raceId}/${b.driver}/laps/${b.lap}?max_points=900` : null);
+  const traceA = useApi<Envelope<LapTrace>>(raceId && a.driver && a.lap ? withSeason(`/telemetry/${raceId}/${a.driver}/laps/${a.lap}?max_points=900`, season) : null);
+  const traceB = useApi<Envelope<LapTrace>>(raceId && b.driver && b.lap ? withSeason(`/telemetry/${raceId}/${b.driver}/laps/${b.lap}?max_points=900`, season) : null);
 
   const race = processed.find((r) => r.race_id === raceId);
   const driverOptions = drivers.data?.data ?? [];
 
   return (
     <>
-      <Card title="Session" sub="Race (Grand Prix) session · telemetry read from the local dataset, sliced by lap with DuckDB"
+      <Card title="Session" sub={drivers.data?.meta.mode === "hosted"
+        ? "Race (Grand Prix) session · published traces: each driver's fastest representative lap"
+        : "Race (Grand Prix) session · telemetry read from the local dataset, sliced by lap with DuckDB"}
         right={<Provenance meta={traceA.data?.meta ?? drivers.data?.meta} />}>
         <div className="controls">
           <Field label="Track" htmlFor="tl-race">
@@ -58,8 +65,10 @@ export function TelemetryLab() {
             </select>
           </Field>
           <Field label="Session"><select className="select" disabled value="R"><option value="R">Race</option></select></Field>
-          <DriverLapPicker id="a" label="Driver A" color={COLOR_A} sel={a} setSel={setA} drivers={driverOptions} laps={lapsA} />
-          <DriverLapPicker id="b" label="Driver B" color={COLOR_B} sel={b} setSel={setB} drivers={driverOptions} laps={lapsB} optional />
+          <DriverLapPicker id="a" label="Driver A" color={COLOR_A} sel={a} setSel={setA} drivers={driverOptions} laps={lapsA}
+            published={publishedLaps(a.driver)} />
+          <DriverLapPicker id="b" label="Driver B" color={COLOR_B} sel={b} setSel={setB} drivers={driverOptions} laps={lapsB}
+            published={publishedLaps(b.driver)} optional />
           {race && <span className="faint" style={{ marginLeft: "auto" }}>{race.location}, {race.country} · {race.event_date}</span>}
         </div>
         {drivers.error && <ErrorState error={drivers.error} onRetry={drivers.reload} />}
@@ -88,7 +97,7 @@ function fastestClean(laps: Lap[]): number | null {
 
 function DriverLapPicker(props: {
   id: string; label: string; color: string; sel: Selection; setSel: (s: Selection) => void;
-  drivers: TelemetryDriver[]; laps: ApiState<Envelope<Lap[]>>; optional?: boolean;
+  drivers: TelemetryDriver[]; laps: ApiState<Envelope<Lap[]>>; optional?: boolean; published?: number[];
 }) {
   const laps = props.laps.data?.data ?? [];
   return (
@@ -108,7 +117,7 @@ function DriverLapPicker(props: {
           value={props.sel.lap ?? ""} onChange={(e) => props.setSel({ ...props.sel, lap: Number(e.target.value) })}>
           {!laps.length && <option value="">{props.laps.loading ? "loading…" : "—"}</option>}
           {laps.map((l) => (
-            <option key={l.lap_number} value={l.lap_number}>
+            <option key={l.lap_number} value={l.lap_number} disabled={!!props.published && !props.published.includes(l.lap_number)}>
               L{l.lap_number} · {lapTime(l.lap_time_s)} · {compoundLetter(l.compound)}{l.is_clean_lap ? "" : ` · ${l.exclusion_reason ?? "excluded"}`}
             </option>
           ))}

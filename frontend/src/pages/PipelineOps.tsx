@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { useApi } from "../api/client";
-import type { Envelope, Operations, PipelineStatus, RunStatus } from "../api/types";
+import type { Envelope, Operations, PipelineStatus, RunStatus, WorkerOps } from "../api/types";
 import { Async, Card, Empty, ErrorState, Loading, Provenance, Segmented, Stat, StatusBadge } from "../components/ui";
 import { IconRefresh } from "../components/icons";
 import { bytes, num, relative, utc } from "../lib/format";
@@ -43,6 +43,13 @@ export function PipelineOps() {
         </Card>
       </div>
 
+      {ops.data?.data.worker && (
+        <Card title="Season worker" sub="On-demand processing of additional seasons (separate from the race ETL above and from site health)"
+          right={<Provenance meta={ops.data.meta} />}>
+          <WorkerPanel worker={ops.data.data.worker} />
+        </Card>
+      )}
+
       <Card title="Processing runs" sub="Latest run per dataset, from the DynamoDB status table"
         right={<>
           <Segmented label="Filter by status" value={filter} onChange={setFilter} options={[
@@ -79,6 +86,44 @@ function LambdaPanel({ ops }: { ops: Operations }) {
   );
 }
 
+function WorkerPanel({ worker: w }: { worker: WorkerOps }) {
+  const busy = w.queue.visible + w.queue.in_flight;
+  return (
+    <div className="grid g-3" style={{ gap: 16 }}>
+      <div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          <StatusBadge status={w.state === "Active" ? "OK" : w.state} />
+          <span className="badge">{w.runtime}</span>
+          <span className="badge">{w.in_vpc ? "in VPC" : "no VPC · internet egress for FastF1"}</span>
+        </div>
+        <dl className="kv">
+          <dt>Function</dt><dd className="mono">{w.function_name}</dd>
+          <dt>Memory / timeout</dt><dd className="mono">{w.memory_mb} MB / {w.timeout_s} s</dd>
+          <dt>Max concurrency</dt><dd className="mono">{w.max_concurrency ?? "—"}</dd>
+          <dt>Package</dt><dd className="mono">{bytes(w.code_size_bytes)}</dd>
+        </dl>
+      </div>
+      <div>
+        <div className="eyebrow" style={{ marginBottom: 6 }}>Job queue</div>
+        <dl className="kv">
+          <dt>Waiting</dt><dd className="mono">{w.queue.visible}</dd>
+          <dt>In progress</dt><dd className="mono">{w.queue.in_flight}</dd>
+          <dt>Dead-lettered</dt><dd className="mono" style={{ color: w.dlq.visible ? "var(--bad-text)" : undefined }}>{w.dlq.visible}</dd>
+          <dt>State</dt><dd>{busy ? <span className="badge info">{busy} message(s) in flight</span> : <span className="badge">idle (no compute running)</span>}</dd>
+        </dl>
+      </div>
+      <div>
+        <div className="eyebrow" style={{ marginBottom: 6 }}>Last {w.metrics.window_hours} h</div>
+        <dl className="kv">
+          <dt>Invocations</dt><dd className="mono">{num(w.metrics.invocations)}</dd>
+          <dt>Errors / throttles</dt><dd className="mono" style={{ color: w.metrics.errors ? "var(--bad-text)" : undefined }}>{w.metrics.errors} / {w.metrics.throttles}</dd>
+          <dt>Avg duration</dt><dd className="mono">{w.metrics.avg_duration_ms !== null ? `${num(w.metrics.avg_duration_ms / 1000, 1)} s` : "no invocations"}</dd>
+        </dl>
+      </div>
+    </div>
+  );
+}
+
 function FailurePanel({ ops }: { ops: Operations }) {
   const { dlq, lambda: l, alerts } = ops;
   return (
@@ -110,7 +155,7 @@ function AlarmPanel({ ops }: { ops: Operations }) {
         <li key={a.name} style={{ flexDirection: "column", alignItems: "stretch", gap: 4 }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <StatusBadge status={a.state} />
-            <span className="mono" style={{ fontSize: 12.5, flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{a.name.replace("f1cap-race-etl-", "")}</span>
+            <span className="mono" style={{ fontSize: 12.5, flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{a.name.replace("f1cap-race-etl-", "etl · ").replace("f1cap-", "")}</span>
             <span className="faint" title={utc(a.state_updated)}>{relative(a.state_updated)}</span>
           </div>
           <div className="faint" style={{ fontSize: 12 }}>{a.description}</div>

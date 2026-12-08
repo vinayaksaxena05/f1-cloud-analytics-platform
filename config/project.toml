@@ -50,6 +50,46 @@ Owner = "vinayak"
 CostCenter = "college-project"
 ManagedBy = "cloudformation"
 
+[seasons]
+# Seasons a user may request through APEX (FastF1 lap timing starts in 2018).
+# The server validates every request against this range; nothing else is accepted.
+min_season = 2018
+max_season = 2025
+# Protected seasons can never be (re)processed from the UI. 2025 holds the
+# verified, corrected baseline (see docs/final-report.md section 4).
+protected = [2025]
+# Bump when extraction/publishing logic changes in a way that should be recorded.
+pipeline_version = "2.0.0"
+
+[jobs]
+# Cost and abuse controls for user-requested season processing.
+# Off until the operator turns it on: with no token hash deployed, POST /api/jobs
+# returns 503 jobs_disabled and the worker can never be started.
+submission_enabled = true
+max_jobs_per_day = 3          # global, all seasons (UTC day)
+max_job_runtime_s = 5400      # lease on the single active-job lock (90 min)
+heartbeat_stale_s = 900       # a RUNNING job with no heartbeat for 15 min is stale
+worker_concurrency = 2        # SQS event-source maximum concurrency (minimum allowed is 2)
+race_attempts = 3             # in-worker attempts per race for transient network errors
+
+[hosting]
+# Fully AWS-hosted APEX (see docs/hosting-architecture.md).
+# "cloudfront" is the target design. "lambda-url" is the interim mode used while the
+# account awaits AWS Support verification for CloudFront (2026-10-12).
+edge_mode = "lambda-url"
+stack = "f1cap-hosting"
+site_bucket = "f1cap-site-{account_id}-{region}"
+api_function = "f1cap-apex-api"
+worker_function = "f1cap-season-worker"
+job_queue = "f1cap-season-jobs"
+job_dlq = "f1cap-season-jobs-dlq"
+worker_memory_mb = 2048
+worker_timeout_s = 600
+api_memory_mb = 256
+api_timeout_s = 15
+# CloudFront request alarm (always-free allowance is 10M requests / month).
+cloudfront_daily_request_alarm = 200000
+
 [apex]
 # Local APEX frontend + API (see docs/apex-frontend.md).
 # Raw telemetry stays on the local disk (5.7 GB); the reference project is read-only.

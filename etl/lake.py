@@ -8,6 +8,13 @@ Layout (all keys are deterministic, ASCII and derived from season + race id):
     processed/{season}/{race_id}/_SUCCESS.json            run record (status recovery)
     processed/{season}/_rejections/{race_id}/{fp}.json    why an input was rejected
     curated/{season}/{dataset}/race_id={race_id}/data.csv analytics-ready, hive-partitioned
+
+Added for multi-season processing (written by the season worker, never by the ETL):
+
+    raw/{season}/{race_id}/_provenance.json               extraction provenance (no trigger)
+    processed/{season}/_calendar.csv                      season calendar used for the job
+    processed/{season}/_season_validation.json            cross-race validation report
+    curated/{season}/telemetry_laps/race_id={race_id}/    published lap traces (JSON)
 """
 
 from __future__ import annotations
@@ -62,6 +69,27 @@ def rejection_key(season: int, race_id: str, fingerprint: str) -> str:
 
 def curated_key(season: int, dataset: str, race_id: str) -> str:
     return f"curated/{season}/{dataset}/race_id={race_id}/data.csv"
+
+
+def telemetry_lap_key(season: int, race_id: str, driver: str, lap: int) -> str:
+    return f"curated/{season}/telemetry_laps/race_id={race_id}/{driver}_{lap}.json"
+
+
+def telemetry_index_key(season: int, race_id: str) -> str:
+    return f"curated/{season}/telemetry_laps/race_id={race_id}/_index.json"
+
+
+def calendar_key(season: int) -> str:
+    return f"processed/{season}/_calendar.csv"
+
+
+def provenance_key(season: int, race_id: str) -> str:
+    # Not a manifest, so writing it never triggers the ETL.
+    return f"raw/{season}/{race_id}/_provenance.json"
+
+
+def season_validation_key(season: int) -> str:
+    return f"processed/{season}/_season_validation.json"
 
 
 def parse_manifest_key(key: str) -> tuple[int, str] | None:

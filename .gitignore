@@ -30,4 +30,5 @@ Thumbs.db
 .apex/
 frontend/node_modules/
 frontend/dist/
+frontend/dist-hosted/
 frontend/*.tsbuildinfo

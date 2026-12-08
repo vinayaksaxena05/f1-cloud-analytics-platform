@@ -122,3 +122,48 @@ FROM race_results AS rr
 LEFT JOIN pit_stops AS ps
     ON ps.season = rr.season AND ps.race_id = rr.race_id AND ps.driver = rr.driver
 GROUP BY rr.season, rr.round, rr.race_id, rr.driver, rr.team, rr.finish_position;
+
+-- Standings including sprint points. Only meaningful when every sprint event of
+-- the season has session_results rows (session = 'S'); the API checks coverage
+-- before exposing these and otherwise reports Grand Prix points only.
+CREATE OR REPLACE VIEW vw_driver_standings_with_sprints AS
+WITH gp AS (
+    SELECT rr.season, rr.driver, ARG_MAX(rr.team, rr.round) AS latest_team, SUM(rr.points) AS gp_points
+    FROM race_results AS rr
+    GROUP BY rr.season, rr.driver
+),
+sprint AS (
+    SELECT sr.season, sr.driver, SUM(COALESCE(sr.points, 0)) AS sprint_points
+    FROM session_results AS sr
+    WHERE sr.session = 'S'
+    GROUP BY sr.season, sr.driver
+)
+SELECT
+    gp.season,
+    gp.driver,
+    gp.latest_team,
+    gp.gp_points,
+    COALESCE(sprint.sprint_points, 0) AS sprint_points,
+    gp.gp_points + COALESCE(sprint.sprint_points, 0) AS points,
+    RANK() OVER (PARTITION BY gp.season ORDER BY gp.gp_points + COALESCE(sprint.sprint_points, 0) DESC) AS standing
+FROM gp
+LEFT JOIN sprint
+    ON sprint.season = gp.season AND sprint.driver = gp.driver;
+
+CREATE OR REPLACE VIEW vw_team_standings_with_sprints AS
+WITH points AS (
+    SELECT rr.season, rr.team, rr.points AS gp_points, 0.0 AS sprint_points FROM race_results AS rr
+    UNION ALL
+    SELECT sr.season, sr.team, 0.0 AS gp_points, COALESCE(sr.points, 0) AS sprint_points
+    FROM session_results AS sr
+    WHERE sr.session = 'S'
+)
+SELECT
+    p.season,
+    p.team,
+    SUM(p.gp_points) AS gp_points,
+    SUM(p.sprint_points) AS sprint_points,
+    SUM(p.gp_points + p.sprint_points) AS points,
+    RANK() OVER (PARTITION BY p.season ORDER BY SUM(p.gp_points + p.sprint_points) DESC) AS standing
+FROM points AS p
+GROUP BY p.season, p.team;
